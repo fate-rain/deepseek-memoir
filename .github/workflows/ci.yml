@@ -71,16 +71,21 @@ jobs:
   docker-smoke:
     # O3-1 验收：docker build 全链路 + 容器 /api/healthz 通。
     #
-    # 历史：曾用 [docker] commit message tag 触发，但 ubuntu-latest runner
-    # 14GB SSD 装不下完整 torch (CUDA 2.5GB) + bge-m3 (~2GB) + npm + base，
-    # build 中途磁盘爆，runner 崩，job 3 分钟内 failure 且无 log。
+    # 历史轨迹：
+    # - 24e8504：CUDA torch + bge-m3 预下，15.8GB 镜像把 runner 14GB SSD 爆掉
+    # - 2f7085b：退化为 workflow_dispatch only 兜底
+    # - 037f955：CPU torch 优化，镜像降到 9GB
+    # - ea090ef：bge-m3 改 lazy 走 named volume，镜像降到 1.68GB ← 现在
     #
-    # 当前策略：仅 workflow_dispatch 手动触发。本地 `docker compose build`
-    # 是主要验收路径。等切到 CPU-only torch（pyproject.toml [tool.uv.sources]
-    # 重锁 uv.lock）镜像降到 ~500MB 后再恢复自动触发。
+    # 镜像 ≤ 2GB 后 ubuntu-latest runner 完全装得下，恢复 [docker] commit
+    # message tag 触发（避免每 PR 都烧 4 分钟，但 Dockerfile / 部署相关
+    # 改动时手动加 tag 重跑）。
     name: Docker build smoke + healthz
     runs-on: ubuntu-latest
-    if: github.event_name == 'workflow_dispatch'
+    if: |
+      github.event_name == 'workflow_dispatch' ||
+      contains(github.event.head_commit.message, '[docker]') ||
+      contains(github.event.pull_request.title, '[docker]')
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3

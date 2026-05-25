@@ -23,6 +23,10 @@ services:
       - ./data:/app/data
       # 配置文件 read-only 挂载，用户改 personas / models 立即生效
       - ./config:/app/config:ro
+      # bge-m3 模型 cache（~4.5GB），首次启动 chat / pipeline vector step 时
+      # lazy 从 HuggingFace 下载到此 volume，后续启动直接复用。
+      # 这把 ~4.5GB 从镜像里挤了出去（O3-1 镜像瘦身阶段二）。
+      - hf_cache:/opt/hf_cache
     env_file:
       # `.env` 缺失时不报错，仅打 warning（用户首次跑 `docker compose up` 前要先 cp）
       - path: .env
@@ -34,3 +38,8 @@ services:
       timeout: 5s
       start_period: 30s
       retries: 3
+
+volumes:
+  hf_cache:
+    # bge-m3 模型 cache 持久化（~4.5GB）。
+    # 删除：docker volume rm deepseek-memoir_hf_cache（或 make reset）。

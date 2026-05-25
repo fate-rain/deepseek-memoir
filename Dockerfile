@@ -37,10 +37,11 @@ COPY pyproject.toml uv.lock README.md ./
 ENV UV_LINK_MODE=copy
 RUN uv sync --frozen --no-dev
 
-# 预下 bge-m3 进镜像（约 600MB），避免容器首次启动等下载
+# bge-m3 模型不进镜像（~4.5GB 体积大头）。容器首次启动 chat 触发 search_l1
+# 时由 analyzer/store.py:get_encoder() lazy 下载到 HF_HOME（docker-compose 已
+# 把 /opt/hf_cache 挂为 named volume，下次启动复用）。
+# 用户也可以提前 `make warm` 显式预热，避免首次 chat 阻塞 5-10 分钟。
 ENV HF_HOME=/opt/hf_cache
-RUN mkdir -p "$HF_HOME" \
-    && uv run python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('BAAI/bge-m3')"
 
 # ============================================================
 # Stage 3: runtime （只带最终需要的产物）
@@ -54,9 +55,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 
-# Python venv + HF 模型缓存（来自 Stage 2）
+# Python venv（来自 Stage 2）；hf_cache 不再随镜像复制，由 named volume 提供
 COPY --from=python-build /app/.venv /app/.venv
-COPY --from=python-build /opt/hf_cache /opt/hf_cache
 
 # 前端产物（来自 Stage 1）
 COPY --from=web-build /app/web/dist /app/web/dist
@@ -69,11 +69,12 @@ COPY config/ config/
 COPY prompts/ prompts/
 COPY run_pipeline.py LICENSE COPYRIGHT ./
 
-# 默认 runtime env
+# 默认 runtime env。
+# 注意：不要在这里硬编码 HF_HUB_OFFLINE=1 / TRANSFORMERS_OFFLINE=1 —— 让
+# analyzer/store.py:get_encoder() 自己根据 hf_cache 里是否有完整模型动态
+# setdefault offline 模式；硬编码 1 会让 lazy 下载被拦截、容器永远启不来。
 ENV PATH=/app/.venv/bin:$PATH \
     HF_HOME=/opt/hf_cache \
-    HF_HUB_OFFLINE=1 \
-    TRANSFORMERS_OFFLINE=1 \
     WEFLOW_BIND_HOST=0.0.0.0 \
     WEFLOW_BIND_PORT=8787 \
     WEFLOW_DEV=0 \
