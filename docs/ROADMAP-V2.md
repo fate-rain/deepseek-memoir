@@ -120,7 +120,7 @@ V2 的 O-1 / O0 / O1 / ... 按这 10 项倒推。
 
 ---
 
-### O-1-1 · 在私有仓库完成「O0 去个人化」提交
+### O-1-1 · 在私有仓库完成「O0 去个人化」提交 ✅ done (2026-05-25, commit 9aeed94)
 
 > 这一步等价于本路线图 §4 O0 的全部内容。**全部 cleanup 在私有仓做完**（按 §0 心智模型，私有仓本身也受益），新仓 rsync 时只做 working tree 镜像，不再有额外的 cleanup 工作。
 
@@ -128,7 +128,7 @@ V2 的 O-1 / O0 / O1 / ... 按这 10 项倒推。
 
 ---
 
-### O-1-2 · 严格扫描（每条命令 0 命中才能进 O-1-3）
+### O-1-2 · 严格扫描（每条命令 0 命中才能进 O-1-3） ✅ done (2026-05-25, dry-run + 实推前两次均 0 命中)
 
 > Fork 此项目时把下面的 `<真名 1>|<真名 2>|<wxid 前缀>|<公司>` 占位符替换为你的实际敏感词清单。
 >
@@ -153,7 +153,7 @@ git check-ignore -v .cursor/plans/<任意 plan 文件名>.plan.md
 
 ---
 
-### O-1-3 · 新建公开仓库 `deepseek-memoir`（零 history 镜像）
+### O-1-3 · 新建公开仓库 `deepseek-memoir`（零 history 镜像） ✅ done (2026-05-25, commit 07193abe / 142 files)
 
 **为什么不能 `git filter-repo` 重写历史**（4 个理由，缺一不可）：
 
@@ -214,7 +214,7 @@ git log --format='%ae' | sort -u
 
 ---
 
-### O-1-4 · 防呆机制（写进公开仓库）
+### O-1-4 · 防呆机制（写进公开仓库） ✅ done (2026-05-25, gitleaks + pattern-scan + real-names pre-commit hook)
 
 **1. Pre-commit hook**（`.pre-commit-config.yaml`）：
 
@@ -291,7 +291,7 @@ data/raws/
 > **全部在私有仓库 `deep-weflow` 内完成**，对应 §3 O-1-1。
 > 这些改动不是"为开源临时套层马甲"，而是私有仓本身的工程化升级——LICENSE / uv / 默认 demo persona / 删兜底 key 都是正向清理，对私有仓日常使用零负面影响。
 
-### O0-1 · 加 LICENSE 与 Community 文件骨架
+### O0-1 · 加 LICENSE 与 Community 文件骨架 ✅ done (2026-05-25)
 
 **做什么**：
 
@@ -300,7 +300,7 @@ data/raws/
 - README 顶部加 badge：`License-AGPL_v3-blue`
 - **不**给每个源文件加 SPDX 注释（社区做法，简化维护）
 
-### O0-2 · 默认 persona 改成 demo
+### O0-2 · 默认 persona 改成 demo ✅ done (2026-05-25)
 
 **做什么**：
 
@@ -313,7 +313,7 @@ data/raws/
   ```
 - `run_pipeline.py` 不带参数时打印「请先准备 `data/raws/demo/full_*.jsonl` 或参考 `docs/QUICKSTART.md` 跑 demo 数据」**不再静默 fallback 真名 persona**
 
-### O0-3 · evals 拆两份
+### O0-3 · evals 拆两份 ✅ done (2026-05-25)
 
 **做什么**：
 
@@ -321,7 +321,7 @@ data/raws/
 - 原版 `mv evals/golden.jsonl evals/golden.private.jsonl`，进 `.gitignore`
 - 改 [`scripts/eval.py`](../scripts/eval.py)：当存在 `golden.private.jsonl` 时优先用（本地迭代），CI 环境用 `golden.jsonl`
 
-### O0-4 · 真名 / 公司扫除
+### O0-4 · 真名 / 公司扫除 ✅ done (2026-05-25)
 
 **做什么**：
 
@@ -332,7 +332,7 @@ data/raws/
   - [`README.md`](../README.md) 项目结构示例里的 `data/raws/weiwei/` → `data/raws/<persona>/`
   - 代码注释 / docstring 里的真名
 
-### O0-5 · `.cursor/plans/` 与 `.cursor/rules/` 进 gitignore
+### O0-5 · `.cursor/plans/` 与 `.cursor/rules/` 进 gitignore ✅ done (2026-05-25)
 
 **为什么**：开发过程的 plan 文件含真名、工程史，对外读者无价值，对作者隐私不利。
 
@@ -362,7 +362,7 @@ data/raws/
 
 ## 5. O1 · 工程化基础（开源最低门槛，2-3 天）
 
-### O1-1 · 依赖与构建工具链（uv + pyproject）
+### O1-1 · 依赖与构建工具链（uv + pyproject） ✅ done (2026-05-25)
 
 **为什么**：`requirements.txt` 是 90 年代风格，无 lockfile / 无 metadata，外部贡献者 setup 30 分钟还在 debug 依赖。
 
@@ -383,7 +383,7 @@ data/raws/
 
 ---
 
-### O1-2 · 代码质量门（ruff + mypy + pre-commit）
+### O1-2 · 代码质量门（ruff + mypy + pre-commit） ✅ done (2026-05-25)
 
 **做什么**：
 
@@ -403,7 +403,7 @@ data/raws/
 
 ---
 
-### O1-3 · 单元测试（关键路径）
+### O1-3 · 单元测试（关键路径） ✅ done (2026-05-25, baseline 28% / 89 tests)
 
 **为什么**：当前 0 测试，**核心壁垒（指纹 / 增量 / 原子写入 / 三档 role）无任何兜底**，外部 PR 无法回归。
 
@@ -430,7 +430,7 @@ data/raws/
 
 ---
 
-### O1-4 · CI（GitHub Actions）
+### O1-4 · CI（GitHub Actions） ✅ done (2026-05-25)
 
 **做什么**：
 
@@ -451,7 +451,7 @@ data/raws/
 
 ---
 
-### O1-5 · 贡献者通路
+### O1-5 · 贡献者通路 ✅ done (2026-05-25)
 
 **做什么**：
 
@@ -891,7 +891,7 @@ W8+          收 issue / 迭代 / 准备 v0.2（按社区反馈定优先级）
 ### 关键里程碑
 
 - **M-1（W-1 末）** ✅ 2026-05-25：`deepseek-memoir` 名字在 GitHub 抢注完成（`github.com/fate-rain/deepseek-memoir`，已 private）；Docker Hub 推迟到 O3-1 一起做
-- **M0+M1（W2 末，合并）**：私有仓完成 O0+O1 → rsync zero-history push 到公开仓 `deepseek-memoir`（仍 private），CI 全绿、README 三 badge 全绿、可改 public 但仍标 `alpha`
+- **M0+M1（W2 末，合并）** ✅ 2026-05-25：私有仓完成 O0+O1 → `scripts/sync_to_public.sh --apply` 剥真名 + 严格扫描 + zero-history push 到公开仓 `deepseek-memoir`（commit `07193abe`，142 文件 / 2.1MB，仍 private）。CI workflows / 三 badge / community files / pytest 28% / pre-commit 11 hook 就位；首推即 production-ready，可改 public（用户决定时机）。
 - **M2（W4 末）**：干净 mac/linux 上 `git clone && make demo` 5 分钟跑通
 - **M3（W7）**：v0.1.0-alpha 发布——GitHub Release + Docker Hub 两处可下载，文档站 / 演示站可访问
 

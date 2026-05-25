@@ -88,14 +88,27 @@ fi
 echo
 echo "[sync] === 后处理：剥真名 persona 块 + 严格扫描 ==="
 
-# 把 personas.yaml 里的 weiwei / wmx / lzg 块剥掉（保留 demo）。
-# 用 awk 而非 sed 处理多行块：删除「以两空格开头的 persona 名」+ 后面紧跟的 display_name 行
+# 把 personas.yaml 里的真名 persona 块剥掉（保留 demo）。
 PERSONAS_YAML="$DST/config/personas.yaml"
-# 优先用源仓 venv 的 python（含 pyyaml），否则退回 system python3
-PY_BIN="$REPO_ROOT/.venv/bin/python3"
-if [[ ! -x "$PY_BIN" ]]; then
-  PY_BIN="python3"
+# 候选 python 链：venv → miniforge → brew/usr/local → system
+# 不能光看 -x（dangling symlink 也算 executable），要 functional test：能 import yaml。
+PY_BIN=""
+for cand in \
+    "$REPO_ROOT/.venv/bin/python3" \
+    "$HOME/miniforge3/bin/python3" \
+    "/opt/homebrew/bin/python3" \
+    "/usr/local/bin/python3" \
+    "$(command -v python3 2>/dev/null)"; do
+  if [[ -n "$cand" ]] && "$cand" -c "import yaml" >/dev/null 2>&1; then
+    PY_BIN="$cand"
+    break
+  fi
+done
+if [[ -z "$PY_BIN" ]]; then
+  echo "[sync] ERROR: 找不到带 pyyaml 的 python3。请先 \`pip install pyyaml\`。"
+  exit 1
 fi
+echo "[sync] 用 python: $PY_BIN"
 if [[ -f "$PERSONAS_YAML" ]]; then
   "$PY_BIN" - "$PERSONAS_YAML" <<'PY'
 import sys, re, yaml
