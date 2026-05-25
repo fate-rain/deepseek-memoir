@@ -1,0 +1,78 @@
+name: Bug 报告
+description: 报告一个可复现的问题
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢你报告 bug！请尽量提供能复现的最小信息。
+
+        **隐私提醒**：不要在 issue 里贴真实聊天内容、真名、API key、wxid。
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: 现象
+      description: 你看到了什么 / 期望是什么？
+      placeholder: |
+        - 运行 `python run_pipeline.py` 报错 ...
+        - 期望 ... 实际 ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: 复现步骤
+      description: 一步步告诉我们如何复现
+      placeholder: |
+        1. clone 仓库
+        2. `uv sync --extra dev`
+        3. 把 ... 放到 ...
+        4. 跑 `python run_pipeline.py --persona demo`
+        5. 见错误 ...
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: 版本 / commit
+      description: 输出 `git rev-parse --short HEAD` 或 `pip show deepseek-memoir`
+      placeholder: "main @ abc1234"
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: 操作系统
+      options:
+        - macOS
+        - Linux
+        - Windows / WSL
+        - Other
+    validations:
+      required: true
+
+  - type: input
+    id: python
+    attributes:
+      label: Python 版本
+      placeholder: "3.11.x"
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 错误日志
+      description: 把 stderr / traceback 粘进来；**记得脱敏**
+      render: shell
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: 自查
+      options:
+        - label: 我搜索过现有 issue，确认这是新问题
+          required: true
+        - label: 我已经按 [CONTRIBUTING.md §5](../CONTRIBUTING.md) 脱敏所有粘贴的内容
+          required: true

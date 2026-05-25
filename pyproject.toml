@@ -1,0 +1,113 @@
+[project]
+name = "deepseek-memoir"
+version = "0.1.0"
+description = "针对微信聊天的本地化关系档案系统：离线五层蒸馏（L1→L5）+ 在线 chat agent，数据物理不离开本机。"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "AGPL-3.0-or-later" }
+authors = [
+    { name = "fate-rain" },
+]
+keywords = [
+    "chat-analysis",
+    "deepseek",
+    "duckdb",
+    "wechat",
+    "memory",
+    "rag",
+    "llm",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: GNU Affero General Public License v3 or later (AGPLv3+)",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
+dependencies = [
+    "openai>=1.40.0",
+    "litellm>=1.50.0",
+    "python-dotenv>=1.0.0",
+    "pyyaml>=6.0",
+    "duckdb>=1.1.0",
+    "sentence-transformers>=3.0.0",
+    "tqdm>=4.66.0",
+    "tenacity>=8.2.0",
+    "json-repair>=0.30.0",
+    "pytz>=2024.1",
+    "fastapi>=0.110.0",
+    "uvicorn[standard]>=0.27.0",
+    "sse-starlette>=2.0.0",
+    "itsdangerous>=2.1.0",
+    "zstandard>=0.22.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "ruff>=0.6.0",
+    "mypy>=1.10.0",
+    "pre-commit>=3.7.0",
+    "pytest>=8.0.0",
+    "pytest-cov>=5.0.0",
+    "pytest-asyncio>=0.23.0",
+    "types-pyyaml>=6.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/fate-rain/deepseek-memoir"
+Repository = "https://github.com/fate-rain/deepseek-memoir"
+Issues = "https://github.com/fate-rain/deepseek-memoir/issues"
+Documentation = "https://github.com/fate-rain/deepseek-memoir#readme"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = [
+    "-ra",
+    "--strict-markers",
+    "--strict-config",
+    "--cov=analyzer",
+    "--cov-report=term-missing:skip-covered",
+    "--cov-fail-under=25",
+]
+markers = [
+    "slow: marks tests as slow (deselect with '-m \"not slow\"')",
+    "allow_network: marks tests that may hit real network/LLM API",
+]
+asyncio_mode = "strict"
+
+[tool.coverage.run]
+source = ["analyzer"]
+omit = ["**/__init__.py", "tests/*"]
+
+[tool.coverage.report]
+exclude_lines = [
+    "pragma: no cover",
+    "raise NotImplementedError",
+    "if __name__ == .__main__.:",
+    "if TYPE_CHECKING:",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["analyzer", "server"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/analyzer",
+    "/server",
+    "/scripts",
+    "/config",
+    "/prompts",
+    "/run_pipeline.py",
+    "/README.md",
+    "/LICENSE",
+    "/COPYRIGHT",
+]

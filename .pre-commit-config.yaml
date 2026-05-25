@@ -1,0 +1,39 @@
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+        exclude: ^(docs/internal/|evals/.*\.private\..*|.*\.md$)
+      - id: end-of-file-fixer
+        exclude: ^(docs/internal/|evals/.*\.private\..*)
+      - id: check-yaml
+        exclude: ^docs/internal/
+      - id: check-toml
+      - id: check-added-large-files
+        args: [--maxkb=500]
+        exclude: ^(uv\.lock|web/package-lock\.json|evals/.*\.private\..*)
+      - id: check-merge-conflict
+      - id: detect-private-key
+
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.15.14
+    hooks:
+      - id: ruff
+        args: [--fix]
+      - id: ruff-format
+
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
+
+  - repo: local
+    hooks:
+      - id: real-names-scan
+        name: 真名/wxid/公司扫描（pattern 从 .secrets-patterns.local 读）
+        # .secrets-patterns.local 为本地真名 pattern 文件（被 .gitignore），
+        # 不存在时跳过本地敏感词扫描，仅做 wxid_ + sk- 通用扫描。
+        # 通用扫描排除：hook 自己定义文件 + 占位符 .env.local.example + 内部备忘
+        entry: bash -c 'if [ -f .secrets-patterns.local ]; then ! rg -i -f .secrets-patterns.local --hidden -g "!.git" -g "!.venv" -g "!data" -g "!snapshots" -g "!tmp" -g "!evals/runs" -g "!docs/internal" -g "!config/personas.yaml" .; fi && ! rg -i "wxid_[a-z0-9]{5,}|sk-[a-zA-Z0-9]{20,}" --hidden -g "!.git" -g "!.venv" -g "!.env.local.example" -g "!.github/workflows/secrets.yml" -g "!.pre-commit-config.yaml" -g "!docs/ROADMAP-V2.md" -g "!docs/internal" .'
+        language: system
+        pass_filenames: false

@@ -1,0 +1,116 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@plugin "@tailwindcss/typography";
+
+/* 项目仅暗色：把 dark 提升为默认变体（以 :root 命中即可，不用 .dark 类） */
+@custom-variant dark (&:where(:root, :root *));
+
+/* tailwind 4 默认用 hover:* 严格匹配 hover-capable 设备；旧 v3 行为更宽松，
+   admin 表格里点击区在触屏也想 hover 反馈，恢复 v3 行为 */
+@custom-variant hover (&:hover);
+
+/* shadcn/ui 暗色主题 token（oklch · slate 风格，主色保留品牌青 #22d3ee）。
+   把 alias 同时映射给 tailwind v4 的 @theme 系统，让 bg-primary / text-foreground 等
+   class 自动可用。 */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+:root {
+  color-scheme: dark;
+
+  --radius: 0.625rem;
+
+  /* 主体 / 卡片 / 弹层 */
+  --background: oklch(0.145 0.005 285);
+  --foreground: oklch(0.985 0.002 285);
+  --card: oklch(0.18 0.006 285);
+  --card-foreground: oklch(0.985 0.002 285);
+  --popover: oklch(0.18 0.006 285);
+  --popover-foreground: oklch(0.985 0.002 285);
+
+  /* 品牌青（#22d3ee 近似），shadcn 标配的 destructive/secondary 等 */
+  --primary: oklch(0.78 0.16 200);
+  --primary-foreground: oklch(0.18 0.01 285);
+  --secondary: oklch(0.27 0.012 285);
+  --secondary-foreground: oklch(0.985 0.002 285);
+  --muted: oklch(0.245 0.009 285);
+  --muted-foreground: oklch(0.71 0.01 286);
+  --accent: oklch(0.27 0.012 285);
+  --accent-foreground: oklch(0.985 0.002 285);
+  --destructive: oklch(0.6 0.21 23);
+  --destructive-foreground: oklch(0.985 0.002 285);
+
+  /* 边框 / 输入框轮廓 / focus ring */
+  --border: oklch(1 0 0 / 10%);
+  --input: oklch(1 0 0 / 14%);
+  --ring: oklch(0.78 0.16 200);
+
+  /* 图表色板（recharts 直接用 var(--chart-N)） */
+  --chart-1: oklch(0.78 0.16 200); /* 青 / 主调 */
+  --chart-2: oklch(0.78 0.18 145); /* 绿 */
+  --chart-3: oklch(0.75 0.18 60); /* 橙 */
+  --chart-4: oklch(0.7 0.2 27); /* 红 */
+  --chart-5: oklch(0.7 0.2 305); /* 紫 */
+}
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    border-color: var(--border);
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    background: var(--background);
+    color: var(--foreground);
+    font-family:
+      -apple-system, "Segoe UI", Roboto, "Noto Sans SC", "PingFang SC",
+      "Hiragino Sans GB", "Microsoft Yahei", sans-serif;
+  }
+
+  body {
+    margin: 0;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+}
+
+.aui-thread-root {
+  height: 100%;
+}
+
+@utility safe-bottom {
+  padding-bottom: env(safe-area-inset-bottom);
+}

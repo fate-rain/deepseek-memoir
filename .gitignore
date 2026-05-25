@@ -1,0 +1,41 @@
+# --- Python / 构建 ---
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# --- 系统 / 编辑器 ---
+.DS_Store
+
+# --- 运行时数据（永久不进 git）---
+data/
+data/raws/
+evals/runs/
+/tmp
+/snapshots
+
+# --- 密钥 / 环境 ---
+.env
+.env.local
+
+# --- 隐私敏感（ROADMAP-V2 §3 O-1-4 永久封锁项）---
+# 含真名 / 公司信息 / 真 API key 的本地评估对偶
+*.private.*
+evals/golden.private.jsonl
+evals/baseline.private.json
+# 开发过程的 plan / rules（含真名引用 + API key 历史片段）
+.cursor/plans/
+.cursor/rules/
+# 注：docs/internal/ 不进此处——它是私有仓 tracked 的内部备忘（V1 历史路线图等），
+# 仅在 scripts/sync_to_public.sh 的 rsync exclude 列表里排除，不进公开仓
+# pre-commit / CI 真名扫描的本地 pattern 文件
+.secrets-patterns.local

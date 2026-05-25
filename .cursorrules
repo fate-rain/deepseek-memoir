@@ -1,0 +1,23 @@
+{
+  "rules": [
+    {
+      "pattern": "COMMIT_MESSAGE",
+      "description": "遵循 Conventional Commits 规范，并使用中文描述",
+      "requirements": [
+        "提交信息必须包含 <type>(<scope>): <subject> 结构",
+        "type 必须是 feat, fix, docs, style, refactor, perf, test, build, ci, chore, revert 之一",
+        "scope 可选，但若存在必须用小括号包裹",
+        "subject 必须是中文简洁描述（小写开头，不以句号结尾）",
+        "body 可选，如有需要，必须用中文详细描述改动原因和细节",
+        "footer 可选，如有 breaking change 或 issue 关联，请用中文说明"
+      ],
+      "examples": [
+        "feat(auth): 增加基于 JWT 的登录功能",
+        "fix(ui): 修复按钮点击后无反应的问题",
+        "docs(readme): 补充项目启动说明",
+        "refactor(core): 抽离公共方法到 utils 工具类",
+        "revert: feat(auth): 增加基于 JWT 的登录功能"
+      ]
+    }
+  ]
+}

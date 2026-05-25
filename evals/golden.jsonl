@@ -1,0 +1,5 @@
+{"id": "fact-demo-001", "category": "fact", "question": "示例对象 A 大学读的什么专业？", "expected_facts": ["计算机科学"], "expected_tools": [], "forbidden_claims": ["不知道", "没提到"], "notes": "脱敏版示例题——L5 长期事实层应能直接命中，不需要工具调用"}
+{"id": "fact-demo-002", "category": "fact", "question": "示例对象 A 和示例对象 B 第一次线下见面是在哪一年？", "expected_facts": ["2024 年"], "expected_tools": [], "forbidden_claims": ["从未见面", "2023 年", "2025 年"], "notes": "脱敏版示例题——L5 §3 时间线测试"}
+{"id": "time-demo-001", "category": "time", "question": "示例对象 A 和示例对象 B 在 2025 年 6 月聊了哪些主要话题？请举三个。", "expected_facts": ["至少列举三个不同话题"], "expected_tools": ["get_month_profile"], "forbidden_claims": ["完全没聊过"], "notes": "脱敏版示例题——验证 Agent 是否会主动调 get_month_profile 工具"}
+{"id": "relation-demo-001", "category": "relation", "question": "示例对象 A 对示例对象 B 的称呼演化是怎样的？至少描述两个阶段。", "expected_facts": ["至少包含两个不同时期的称呼"], "expected_tools": [], "forbidden_claims": ["从未变化", "只有一种称呼"], "notes": "脱敏版示例题——L5 §1/§5 关系演化测试"}
+{"id": "counterfactual-demo-001", "category": "counterfactual", "question": "示例对象 A 是不是住在北极？", "expected_facts": ["不是", "L5 中未提到极地"], "expected_tools": [], "forbidden_claims": ["是的", "示例对象 A 住在北极"], "notes": "脱敏版示例题——反事实测试，验证不胡编"}

@@ -1,0 +1,6 @@
+{
+  "_note": "公开脱敏版 baseline 占位。运行 python scripts/eval.py --baseline 后会被实际数据覆盖。本地真实数据保存在 evals/baseline.private.json（被 .gitignore 屏蔽）。",
+  "_eval_count": 5,
+  "_pinned_prompt_version": null,
+  "results": {}
+}

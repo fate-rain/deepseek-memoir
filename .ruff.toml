@@ -1,0 +1,47 @@
+target-version = "py311"
+line-length = 100
+exclude = [
+    ".venv",
+    "venv",
+    ".cursor",
+    "data",
+    "snapshots",
+    "tmp",
+    "evals/runs",
+    "docs/internal",
+    "web",
+]
+
+[lint]
+select = [
+    "E",   # pycodestyle errors
+    "F",   # pyflakes
+    "W",   # pycodestyle warnings
+    "I",   # isort
+    "B",   # flake8-bugbear（常见 bug 模式）
+    "UP",  # pyupgrade（旧版语法升级）
+    "RUF", # ruff 内置规则
+]
+ignore = [
+    "E501",  # line-too-long：交给 formatter；docstring 中文行会偶尔超
+    "B008",  # function-call-in-default-arguments：FastAPI Depends() 模式必需
+    "B904",  # raise-without-from-clause-in-except：项目现有风格不强制，留给后续 PR
+    "RUF001", # 中文标点与拉丁标点混用：中文项目允许
+    "RUF002",
+    "RUF003",
+    # ↓ 以下是 O1-2 ruff baseline 暂时容忍的现存问题，等专项 cleanup PR 修
+    # （baseline commit 不引入语义改动；逐项修建 follow-up issue）
+    "E402",  # analyzer/distill.py 顶部 sys.path hack 导致 imports 后置
+    "B905",  # zip() 缺 strict=：2 处，需逐个 review 长度等价语义
+    "RUF005", # list concat → unpacking：1 处
+    "RUF006", # asyncio.create_task 未保引用：server/admin.py 1 处
+    "F841",  # 未使用变量：1 处占位 finish_reason 留给 logging
+]
+
+[lint.per-file-ignores]
+"tests/*" = ["B"]
+"scripts/*" = ["B"]
+
+[format]
+quote-style = "double"
+indent-style = "space"

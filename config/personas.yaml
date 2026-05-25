@@ -1,0 +1,4 @@
+personas:
+  demo:
+    display_name: 示例对象
+default: demo

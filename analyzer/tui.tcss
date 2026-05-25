@@ -1,0 +1,249 @@
+/* Deep WeFlow Modern TUI · 紧凑现代风格（适配 tokyo-night）*/
+
+Screen {
+    layout: vertical;
+    background: $background;
+}
+
+/* ============================================================ */
+/*  全局滚动条：极细、半透明、idle/hover/active 三态            */
+/* ============================================================ */
+* {
+    scrollbar-size-vertical: 1;
+    scrollbar-size-horizontal: 1;
+    scrollbar-background: transparent;
+    scrollbar-background-hover: transparent;
+    scrollbar-background-active: transparent;
+    scrollbar-color: $accent 25%;
+    scrollbar-color-hover: $accent 60%;
+    scrollbar-color-active: $accent;
+    scrollbar-corner-color: transparent;
+}
+
+/* ============================================================ */
+/*  顶部 Header：圆角面板感                                       */
+/* ============================================================ */
+Header {
+    background: $primary 35%;
+    color: $text;
+    height: 1;
+    padding: 0 2;
+}
+
+HeaderClock {
+    background: transparent;
+    color: $text-muted;
+}
+
+/* ============================================================ */
+/*  主体三栏：grid 布局                                           */
+/* ============================================================ */
+#root-h {
+    layout: grid;
+    grid-size: 3 1;
+    grid-columns: 24 1fr 36;
+    grid-rows: 1fr;
+    height: 1fr;
+    padding: 0 1;
+    background: $background;
+}
+
+/* ============================================================ */
+/*  通用面板标题                                                  */
+/* ============================================================ */
+.panel-title {
+    width: 100%;
+    height: 1;
+    color: $text-muted;
+    padding: 0 1;
+    background: transparent;
+}
+
+/* ============================================================ */
+/*  左侧：会话历史栏                                              */
+/* ============================================================ */
+#sessions-col {
+    height: 100%;
+    margin-right: 1;
+}
+
+#sessions {
+    height: 1fr;
+    border: round $accent-darken-2;
+    background: $surface 60%;
+    padding: 0;
+}
+
+#sessions-list {
+    background: transparent;
+    border: none;
+    height: 1fr;
+}
+
+#sessions-list > ListItem {
+    background: transparent;
+    padding: 0 1;
+    height: auto;
+    color: $text;
+}
+
+#sessions-list > ListItem.--highlight {
+    background: $accent 25%;
+    color: $text;
+}
+
+#sessions-list > ListItem:hover {
+    background: $accent 15%;
+}
+
+/* ============================================================ */
+/*  中央主区域                                                    */
+/* ============================================================ */
+#main-col {
+    height: 100%;
+    layout: vertical;
+}
+
+#chat-stream {
+    height: 1fr;
+    width: 100%;
+    padding: 0 1;
+    background: $surface 30%;
+    border: round $accent-darken-2;
+}
+
+#chat-input {
+    width: 100%;
+    height: 3;
+    margin-top: 1;
+    border: round $accent-darken-2;
+    background: $surface;
+    padding: 0 1;
+    color: $text;
+}
+
+#chat-input:focus {
+    border: round $accent;
+    background: $surface-lighten-1;
+}
+
+/* ============================================================ */
+/*  右侧：工具调用日志                                            */
+/* ============================================================ */
+#tool-col {
+    height: 100%;
+    margin-left: 1;
+}
+
+#tool-log {
+    height: 1fr;
+    border: round $warning-darken-2;
+    background: $surface 30%;
+    padding: 0 1;
+}
+
+ToolCallEntry {
+    margin: 1 0 0 0;
+    padding: 0 1;
+    height: auto;
+    background: transparent;
+    border-left: thick $accent 60%;
+}
+
+#tool-empty-hint {
+    width: 100%;
+    height: auto;
+    padding: 1 1;
+    background: transparent;
+    text-align: center;
+    color: $text-muted;
+}
+
+/* ============================================================ */
+/*  消息气泡：紧凑左色条风格                                      */
+/* ============================================================ */
+ChatMessage {
+    margin: 1 0 0 0;
+    padding: 0 1;
+    background: transparent;
+    height: auto;
+}
+
+ChatMessage.msg-user {
+    background: $primary 15%;
+    border-left: thick $success 80%;
+    border-top: none;
+    border-bottom: none;
+    border-right: none;
+    padding: 0 1;
+    color: $text;
+}
+
+ChatMessage.msg-assistant {
+    background: transparent;
+    border-left: thick $accent 80%;
+    border-top: none;
+    border-bottom: none;
+    border-right: none;
+    padding: 0 1;
+    color: $text;
+}
+
+ChatMessage.msg-error {
+    background: $error 12%;
+    border-left: thick $error;
+    padding: 0 1;
+}
+
+/* ============================================================ */
+/*  系统消息（命令反馈）                                          */
+/* ============================================================ */
+.msg-system {
+    margin: 1 0 0 0;
+    padding: 0 1;
+    background: $boost;
+    border-left: thick $primary 60%;
+    border-top: none;
+    border-bottom: none;
+    border-right: none;
+    color: $text-muted;
+    height: auto;
+}
+
+.msg-system.msg-info {
+    border-left: thick $accent;
+}
+
+.msg-system.msg-error {
+    border-left: thick $error;
+    color: $error;
+}
+
+.msg-system.msg-success {
+    border-left: thick $success;
+    color: $success;
+}
+
+/* ============================================================ */
+/*  Footer：紧凑可视化，圆角不易做（dock 限制），调色为主         */
+/* ============================================================ */
+Footer {
+    background: $surface;
+    color: $text-muted;
+    padding: 0 1;
+}
+
+Footer > .footer--key {
+    color: $accent;
+    text-style: bold;
+    background: $surface;
+}
+
+Footer > .footer--description {
+    color: $text-muted;
+    background: $surface;
+}
+
+Footer > .footer--highlight {
+    background: $accent 30%;
+}

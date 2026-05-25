@@ -1,0 +1,11 @@
+# 本仓库已切换到 pyproject.toml + uv.lock（ROADMAP-V2 §5 O1-1，2026-05-25）。
+# 推荐安装方式：
+#   uv sync                          # 创建 .venv 并按 uv.lock 还原全部依赖
+#   uv sync --extra dev              # 含 ruff/mypy/pytest 等开发依赖
+#
+# 若你必须用 pip（无 uv）：
+#   pip install -e .                 # 等价于安装 pyproject 中的 dependencies
+#   pip install -e ".[dev]"          # 含 dev 依赖
+#
+# 本文件保留是为了兼容老的 setup 流程；新增依赖请改 pyproject.toml。
+-e .
