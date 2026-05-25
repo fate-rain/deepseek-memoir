@@ -64,6 +64,8 @@ EXCLUDES=(
   --exclude=*.private.*
   --exclude=.env.local
   --exclude=.secrets-patterns.local
+  # 私有工程史（含双仓决策 / 本机绝对路径 / 内部时间线，不应外发）
+  --exclude=docs/ROADMAP-V2.md
   # 节点产物
   --exclude=web/node_modules/
   --exclude=web/dist/
@@ -86,7 +88,21 @@ if [[ $APPLY -eq 0 ]]; then
 fi
 
 echo
-echo "[sync] === 后处理：剥真名 persona 块 + 严格扫描 ==="
+echo "[sync] === 后处理：清理 dst 残留 + 剥真名 persona 块 + 严格扫描 ==="
+
+# rsync --delete 默认隐含 "protect excluded files from deletion"，所以 EXCLUDES
+# 里加的私有文件即使 dst 已经有也不会自动清掉。--delete-excluded 又会把 .git/
+# 一起 nuke 掉太危险。这里走显式删除路径，仅清掉私有仓内部文档残留。
+for stale in \
+    "$DST/docs/ROADMAP-V2.md" \
+    "$DST/docs/internal" \
+    "$DST/.cursor/plans" \
+    "$DST/.cursor/rules"; do
+  if [[ -e "$stale" ]]; then
+    echo "[sync] 清掉 dst 残留: ${stale#$DST/}"
+    rm -rf "$stale"
+  fi
+done
 
 # 把 personas.yaml 里的真名 persona 块剥掉（保留 demo）。
 PERSONAS_YAML="$DST/config/personas.yaml"

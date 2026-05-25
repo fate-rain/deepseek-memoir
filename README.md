@@ -1,12 +1,12 @@
-# Deep WeFlow
+# deepseek-memoir
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
-[![status](https://img.shields.io/badge/status-alpha-yellow.svg)](docs/ROADMAP-V2.md)
+[![status](https://img.shields.io/badge/status-alpha-yellow.svg)](https://github.com/fate-rain/deepseek-memoir)
 
 基于 DeepSeek 的大规模聊天记录全景分析工具。通过"全量离线蒸馏 + 在线按需取证"的双层架构，让 AI 对完整聊天历史形成全局认知，再基于此给出有依据的建议。
 
-> 公开镜像（脱敏版本）发布在 [`deepseek-memoir`](https://github.com/fate-rain/deepseek-memoir)。本仓库（`deep-weflow`）是主开发仓，含真实数据，永久 private。详见 [`docs/ROADMAP-V2.md` §0](docs/ROADMAP-V2.md)。
+> **本地优先**——所有聊天数据物理留在本机，LLM 调用走 LiteLLM 抽象层（默认 DeepSeek，可换 OpenAI / Anthropic / Gemini）。当前处于 alpha 阶段。
 
 ## 核心思路
 
@@ -18,7 +18,7 @@
 ## 项目结构
 
 ```
-deep-weflow/
+deepseek-memoir/
 ├── data/raws/<persona>/          原始 jsonl（P0-6 起；已 gitignore，永不上云）
 │   ├── full_<日期>.jsonl         唯一参与 pipeline 的全量
 │   ├── test_<日期>.jsonl         仅 --allow-test 才读

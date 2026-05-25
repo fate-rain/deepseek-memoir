@@ -41,7 +41,7 @@ export default function Admin() {
             返回对话页
           </Link>
           <div className="flex items-baseline gap-2">
-            <h1 className="text-sm font-semibold tracking-tight">Deep WeFlow</h1>
+            <h1 className="text-sm font-semibold tracking-tight">deepseek-memoir</h1>
             <span className="text-xs text-muted-foreground">管理后台</span>
           </div>
         </header>

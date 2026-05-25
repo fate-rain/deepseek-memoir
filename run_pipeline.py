@@ -124,7 +124,7 @@ def _make_cli_observer(persona: str):
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Deep WeFlow 离线流水线")
+    parser = argparse.ArgumentParser(description="deepseek-memoir 离线流水线")
     parser.add_argument(
         "jsonl",
         nargs="*",

@@ -113,7 +113,7 @@ export default function App() {
             </button>
             <div className="min-w-0 flex-1">
               <h1 className="truncate text-sm font-semibold">
-                Deep WeFlow · 关系全景顾问
+                deepseek-memoir · 关系全景顾问
                 {meta?.display_name && (
                   <span className="ml-2 text-muted-foreground">
                     · {meta.display_name}

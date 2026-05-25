@@ -1,4 +1,4 @@
-/* Deep WeFlow Modern TUI · 紧凑现代风格（适配 tokyo-night）*/
+/* deepseek-memoir Modern TUI · 紧凑现代风格（适配 tokyo-night）*/
 
 Screen {
     layout: vertical;

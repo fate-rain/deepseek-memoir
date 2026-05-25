@@ -36,8 +36,7 @@
 
 ## 已知问题
 
-- 主开发仓 `deep-weflow` 是 private 仓库，git history 含真实聊天数据片段；公开仓 `deepseek-memoir` 是零 history 镜像，**不含**任何真实数据 / 真名 / API key
-- 详见 [`docs/ROADMAP-V2.md` §0 + §14](docs/ROADMAP-V2.md)
+- 本仓库为零 history 镜像首版，**不含**任何真实数据 / 真名 / API key；上游主开发仓为 private，git history 含真实聊天数据片段，永不公开
 
 ## 致谢
 

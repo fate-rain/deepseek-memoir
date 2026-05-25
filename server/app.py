@@ -44,7 +44,7 @@ from . import admin as admin_module
 from . import admin_users as admin_users_module
 from . import auth as auth_module
 
-app = FastAPI(title="Deep WeFlow API", version="0.3.0")
+app = FastAPI(title="deepseek-memoir API", version="0.3.0")
 
 # 复用 uvicorn 的 logger，启动日志与 "Application startup complete." 同款 INFO:/WARNING: 前缀
 _log = logging.getLogger("uvicorn")
