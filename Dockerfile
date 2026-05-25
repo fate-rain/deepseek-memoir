@@ -37,6 +37,10 @@ COPY pyproject.toml uv.lock README.md ./
 ENV UV_LINK_MODE=copy
 RUN uv sync --frozen --no-dev
 
+# 删除 runtime 不需要的 PyTorch 测试套件（~90MB）。其他包的 tests 加起来
+# 才 2-3MB，性价比低，不动。
+RUN rm -rf /app/.venv/lib/python3.11/site-packages/torch/test
+
 # bge-m3 模型不进镜像（~4.5GB 体积大头）。容器首次启动 chat 触发 search_l1
 # 时由 analyzer/store.py:get_encoder() lazy 下载到 HF_HOME（docker-compose 已
 # 把 /opt/hf_cache 挂为 named volume，下次启动复用）。
