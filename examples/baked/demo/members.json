@@ -1,0 +1,12 @@
+{
+  "p1": {
+    "id": "demo_ls01",
+    "name": "李四",
+    "avatar": ""
+  },
+  "p2": {
+    "id": "demo_zs01",
+    "name": "张三",
+    "avatar": ""
+  }
+}
