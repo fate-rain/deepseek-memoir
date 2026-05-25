@@ -33,6 +33,10 @@ dependencies = [
     "python-dotenv>=1.0.0",
     "pyyaml>=6.0",
     "duckdb>=1.1.0",
+    # torch 显式声明 + 在下面 [tool.uv.sources] 锁到 PyPI CPU index：
+    # 本项目跑 bge-m3 embedding 用不到 NVIDIA CUDA，避免默认 Linux/x86_64 +
+    # Linux/aarch64 拖入 5GB+ 的 nvidia-* 依赖（cuda-cudnn / cusparse / nvjitlink 等）
+    "torch>=2.0.0",
     "sentence-transformers>=3.0.0",
     "tqdm>=4.66.0",
     "tenacity>=8.2.0",
@@ -65,6 +69,19 @@ Documentation = "https://github.com/fate-rain/deepseek-memoir#readme"
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+# ---- uv 自定义索引（O3 镜像瘦身） ----
+# Linux 上把 torch 切到 PyTorch 官方 CPU index（默认 PyPI 在 Linux 装 CUDA 全家桶约 5GB+）。
+# macOS / Windows 上 PyPI 默认 wheel 没有 CUDA 依赖，不需要改。
+[tool.uv.sources]
+torch = [
+    { index = "pytorch-cpu", marker = "sys_platform == 'linux'" },
+]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
 
 [tool.pytest.ini_options]
 minversion = "8.0"
