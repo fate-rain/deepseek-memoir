@@ -158,7 +158,8 @@ if [[ -f "$PATTERNS_FILE" ]]; then
 fi
 
 if rg -i 'wxid_[a-z0-9]{5,}|sk-[a-zA-Z0-9]{20,}' --hidden \
-     -g '!.git' -g '!.env.local.example' -g '!.github/workflows/secrets.yml' \
+     -g '!.git' -g '!.env.local.example' -g '!.env.example' \
+     -g '!.github/workflows/secrets.yml' \
      -g '!.pre-commit-config.yaml' -g '!docs/ROADMAP-V2.md' \
      -g '!scripts/sync_to_public.sh' -g '!.secrets-patterns.local.example' \
      . ; then

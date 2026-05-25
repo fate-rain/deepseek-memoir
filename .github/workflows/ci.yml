@@ -67,3 +67,42 @@ jobs:
         run: npm run lint
       - name: build (tsc + vite)
         run: npm run build
+
+  docker-smoke:
+    # O3-1 验收：docker build 全链路 + 容器 /api/healthz 通
+    # 仅在改 Dockerfile / docker-compose / 部署相关脚本时触发，避免每 PR 都
+    # 烧 10-15 分钟（torch + bge-m3 下载）。
+    name: Docker build smoke + healthz
+    runs-on: ubuntu-latest
+    if: |
+      github.event_name == 'workflow_dispatch' ||
+      contains(github.event.head_commit.message, '[docker]') ||
+      contains(github.event.pull_request.title, '[docker]')
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build image
+        run: docker buildx build --load -t deepseek-memoir:ci .
+      - name: Start container (no LLM call required)
+        run: |
+          docker run -d --rm \
+            -p 8787:8787 \
+            -e WEFLOW_AUTH_ENABLED=0 \
+            --name dsm \
+            deepseek-memoir:ci
+      - name: Wait for /api/healthz
+        run: |
+          for i in $(seq 1 30); do
+            sleep 2
+            if curl -fsS http://localhost:8787/api/healthz; then
+              echo
+              echo "healthz OK after ${i} attempts"
+              exit 0
+            fi
+          done
+          echo "healthz timeout"
+          docker logs dsm
+          exit 1
+      - name: Cleanup
+        if: always()
+        run: docker stop dsm || true

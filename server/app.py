@@ -21,10 +21,13 @@ import json
 import logging
 import os
 from dataclasses import asdict
+from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field
 from sse_starlette.sse import EventSourceResponse
 
@@ -261,7 +264,52 @@ def chat(req: ChatRequest, request: Request):
 
 
 # ============================================================
-# 开发期：直接 `python -m server.app`
+# 一体化生产部署：挂 web/dist 静态文件 + SPA fallback（O3-1）
+# ============================================================
+#
+# 必须在所有 /api/* 路由注册后挂载，否则 catch-all 会 shadow 掉 API。
+# 开发模式下 web/dist 可能不存在（直接 `npm run dev`），此时 catch-all 返回 503
+# 提示构建命令，避免无意义 404。
+
+_WEB_DIST = Path(__file__).resolve().parent.parent / "web" / "dist"
+
+
+def _web_dist_exists() -> bool:
+    return (_WEB_DIST / "index.html").is_file()
+
+
+if _web_dist_exists():
+    # /assets/* 直接走 StaticFiles，命中 vite 产物 hash 文件
+    app.mount(
+        "/assets",
+        StaticFiles(directory=str(_WEB_DIST / "assets")),
+        name="assets",
+    )
+    _log.info("已挂载前端静态资源: %s", _WEB_DIST)
+
+
+@app.get("/{full_path:path}", include_in_schema=False, response_model=None)
+def _spa_fallback(full_path: str) -> FileResponse | PlainTextResponse:
+    """SPA fallback：所有非 /api、非 /assets 的 GET 都返回 index.html。
+
+    React Router 的客户端路由（/admin / /chat 等）刷新时仍能渲染。
+    web/dist 不存在时返回 503 + 构建提示，避免开发场景下空 404。
+    """
+    if full_path.startswith("api/") or full_path == "api":
+        # 不太可能命中（API 路由会先匹配），兜底 404
+        raise HTTPException(status_code=404, detail="Not Found")
+    if not _web_dist_exists():
+        return PlainTextResponse(
+            "web/dist 不存在。开发模式请用 `cd web && npm run dev`；"
+            "一体化模式请先 `bash scripts/build_web.sh` 构建前端。",
+            status_code=503,
+        )
+    # 任意路径都回 index.html，由前端路由处理
+    return FileResponse(_WEB_DIST / "index.html")
+
+
+# ============================================================
+# 开发期：直接 `python -m server.app`（不走 server/run.py 的 env 化入口）
 # ============================================================
 
 if __name__ == "__main__":

@@ -1,0 +1,46 @@
+# 与 scripts/sync_to_public.sh EXCLUDES 思路一致：排除运行时 / 缓存 / 隐私 / 节点产物。
+
+# Git / IDE
+.git/
+.github/
+.cursor/
+.idea/
+.vscode/
+
+# Python 运行时
+.venv/
+venv/
+__pycache__/
+*.pyc
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Node
+web/node_modules/
+web/dist/
+web/.vite/
+
+# 运行时数据 / 快照 / 临时
+data/
+snapshots/
+tmp/
+evals/runs/
+
+# 隐私 / 私有
+*.private.*
+.env
+.env.local
+.env.*.local
+.secrets-patterns.local
+
+# OS
+.DS_Store
+Thumbs.db
+
+# 文档站构建产物
+site/

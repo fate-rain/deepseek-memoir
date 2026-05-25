@@ -1,0 +1,36 @@
+# deepseek-memoir 一体化部署（O3-1）。
+# 单服务 app：API + web/dist 同源 + bge-m3 预下进镜像。
+#
+# 启动：
+#   cp .env.example .env && 编辑填 DEEPSEEK_API_KEY
+#   docker compose up -d
+#
+# 或者一键 demo（含预烘焙数据）：make demo
+
+name: deepseek-memoir
+
+services:
+  app:
+    image: deepseek-memoir:local
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: deepseek-memoir
+    ports:
+      - "8787:8787"
+    volumes:
+      # 用户数据持久化（pipeline 产物 / chat 会话 / auth 数据等）
+      - ./data:/app/data
+      # 配置文件 read-only 挂载，用户改 personas / models 立即生效
+      - ./config:/app/config:ro
+    env_file:
+      # `.env` 缺失时不报错，仅打 warning（用户首次跑 `docker compose up` 前要先 cp）
+      - path: .env
+        required: false
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8787/api/healthz').read()"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3

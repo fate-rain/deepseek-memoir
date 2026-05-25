@@ -2,6 +2,7 @@
 
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](https://www.gnu.org/licenses/agpl-3.0)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
+[![Docker](https://img.shields.io/badge/docker-ready-2496ED?logo=docker&logoColor=white)](Dockerfile)
 [![status](https://img.shields.io/badge/status-alpha-yellow.svg)](https://github.com/fate-rain/deepseek-memoir)
 
 基于 DeepSeek 的大规模聊天记录全景分析工具。通过"全量离线蒸馏 + 在线按需取证"的双层架构，让 AI 对完整聊天历史形成全局认知，再基于此给出有依据的建议。
@@ -47,35 +48,69 @@ deepseek-memoir/
 
 ## 快速开始
 
-唯一对话入口是 Web UI（`@assistant-ui/react`），同 wifi 下手机浏览器即可访问。
+### 零配置：Docker 一键启动（推荐）
 
 ```bash
-pip install -r requirements.txt
-
-# 1. 离线流水线（样本约几分钟跑完，真实 20 万条约 1 小时）
-#    默认 persona=weiwei，自动读 data/raws/weiwei/full_*.jsonl
-python run_pipeline.py
-
-# 2. 后端：FastAPI + SSE，监听 0.0.0.0:8787
-python server/run.py
-
-# 3. 前端：Vite dev server，监听 0.0.0.0:5173
-cd web && npm install && npm run dev
+git clone https://github.com/fate-rain/deepseek-memoir.git
+cd deepseek-memoir
+cp .env.example .env                     # 编辑填入 DEEPSEEK_API_KEY
+make up                                  # 或者 docker compose up -d
+# 浏览器打开 http://localhost:8787
 ```
 
-手机连同一 wifi 后访问 `http://<mac-ip>:5173/`：
+预烘焙的 demo 数据集见 `examples/`（PR3 落地后），`make demo` 跳过 LLM key
+也能看主界面。镜像约 1.5GB（torch CPU + bge-m3 600MB + python 全套）。
+
+### 从源码跑
+
+依赖：Python ≥3.11、Node ≥20（仅一体化构建/开发模式用）、可选 `uv`（推荐）。
+
+```bash
+# 装依赖（任选其一）
+uv sync --extra dev                                    # 推荐
+pip install -e ".[dev]"                                # 备选
+
+# 准备数据：把 WeFlow 导出的 jsonl 放到 data/raws/<persona>/full_*.jsonl
+# 然后跑离线流水线（默认 persona=demo）
+python run_pipeline.py --persona <你的 persona>
+```
+
+服务端有两种部署形态：
+
+### 一体化（推荐 · 生产 / docker / launchd 部署用这种）
+
+前端 build 进 `web/dist`，FastAPI 同时 serve API + 静态文件，单进程一个端口。
+
+```bash
+bash scripts/build_web.sh              # 一次性 build 前端 → web/dist
+python -m server.run                   # 默认 0.0.0.0:8787（env: WEFLOW_BIND_HOST/PORT）
+# 浏览器打开 http://localhost:8787
+```
+
+### 开发模式（双进程 hot-reload）
+
+前后端各自跑，API 8787、Vite dev server 5173 走 proxy。
+
+```bash
+WEFLOW_DEV=1 python -m server.run      # 8787，编辑 server/ analyzer/ 自动 reload
+cd web && npm install && npm run dev   # 5173
+# 浏览器打开 http://localhost:5173
+```
+
+环境变量（详见 `.env.local.example`）：
+
+- `DEEPSEEK_API_KEY`（必填）/ `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` / `GEMINI_API_KEY`
+- `WEFLOW_BIND_HOST`（默认 `0.0.0.0`）/ `WEFLOW_BIND_PORT`（默认 `8787`）
+- `WEFLOW_DEV`（默认 `0`）：=1 时开 uvicorn `--reload`
+- `WEFLOW_DATA_DIR`（默认 `data`）/ `WEFLOW_AUTH_ENABLED`（默认 `0`）
+
+UI 行为：
 
 - 顶部气泡显示用户消息 / 助手回复，思考内容折叠在 "思考过程"
 - 工具调用展示参数与结果摘要（如 `DuckDB · SQL 已完成` → 展开看返回行）
 - 顶部视角切换器（p1 / p2 / objective）+ "清空对话" 按钮立刻开启新会话
 - 服务端不存任何会话状态，刷新即重置；DeepSeek 思考模式所需的
   `reasoning_content` 由前端 ref 维护并随每轮请求回传
-
-环境变量：
-
-- `VITE_API_BASE`（可选）：指定后端地址，默认 `http://<当前 host>:8787`，
-  跨设备调试时可写绝对 URL
-- `.env` / `DEEPSEEK_API_KEY` 等保持原状，Web 后端透传给同一个 agent
 
 
 
