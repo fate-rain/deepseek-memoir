@@ -66,6 +66,8 @@ EXCLUDES=(
   --exclude=.secrets-patterns.local
   # 私有工程史（含双仓决策 / 本机绝对路径 / 内部时间线，不应外发）
   --exclude=docs/ROADMAP-V2.md
+  # 内部存储手册（含本机数据规模 / 成本估算 / 内部版本号 P1-x，开发自用）
+  --exclude=docs/STORAGE.md
   # 节点产物
   --exclude=web/node_modules/
   --exclude=web/dist/
@@ -95,6 +97,7 @@ echo "[sync] === 后处理：清理 dst 残留 + 剥真名 persona 块 + 严格�
 # 一起 nuke 掉太危险。这里走显式删除路径，仅清掉私有仓内部文档残留。
 for stale in \
     "$DST/docs/ROADMAP-V2.md" \
+    "$DST/docs/STORAGE.md" \
     "$DST/docs/internal" \
     "$DST/.cursor/plans" \
     "$DST/.cursor/rules"; do
