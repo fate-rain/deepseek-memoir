@@ -107,6 +107,13 @@ for stale in \
   fi
 done
 
+# 兜底：examples/baked/*/ 下的 llm_cache / llm_calls 不该进公开仓
+# （已加 .gitignore，但旧 commit 误 add 过的不会自动消失，sync 时统一清）
+while IFS= read -r -d '' f; do
+  echo "[sync] 清掉 dst baked LLM 痕迹: ${f#$DST/}"
+  rm -f "$f"
+done < <(find "$DST/examples/baked" -type f \( -name 'llm_cache.duckdb' -o -name 'llm_calls.sqlite' \) -print0 2>/dev/null)
+
 # 把 personas.yaml 里的真名 persona 块剥掉（保留 demo）。
 PERSONAS_YAML="$DST/config/personas.yaml"
 # 候选 python 链：venv → miniforge → brew/usr/local → system

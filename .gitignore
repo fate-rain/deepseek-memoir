@@ -39,3 +39,9 @@ evals/baseline.private.json
 # 仅在 scripts/sync_to_public.sh 的 rsync exclude 列表里排除，不进公开仓
 # pre-commit / CI 真名扫描的本地 pattern 文件
 .secrets-patterns.local
+
+# --- 预烘焙 baked/ 例外项（这些 plan 明确"不进 git"）---
+# llm_cache.duckdb：LLM 响应磁盘缓存，跨 persona 不复用，进 git 只增包体积
+# llm_calls.sqlite：含真实 prompt_tokens / cost_usd / latency_ms，暴露成本指标
+examples/baked/*/llm_cache.duckdb
+examples/baked/*/llm_calls.sqlite
