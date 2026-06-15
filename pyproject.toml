@@ -28,8 +28,8 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = [
-    "openai>=1.40.0",
-    "litellm>=1.50.0",
+    "openai>=2.41.1",
+    "litellm>=1.89.0",
     "python-dotenv>=1.0.0",
     "pyyaml>=6.0",
     "duckdb>=1.1.0",
@@ -38,11 +38,11 @@ dependencies = [
     # Linux/aarch64 拖入 5GB+ 的 nvidia-* 依赖（cuda-cudnn / cusparse / nvjitlink 等）
     "torch>=2.0.0",
     "sentence-transformers>=3.0.0",
-    "tqdm>=4.66.0",
+    "tqdm>=4.68.2",
     "tenacity>=8.2.0",
-    "json-repair>=0.30.0",
+    "json-repair>=0.60.1",
     "pytz>=2024.1",
-    "fastapi>=0.110.0",
+    "fastapi>=0.137.1",
     "uvicorn[standard]>=0.27.0",
     "sse-starlette>=2.0.0",
     "itsdangerous>=2.1.0",
@@ -51,12 +51,12 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
-    "ruff>=0.6.0",
+    "ruff>=0.15.17",
     "mypy>=1.10.0",
     "pre-commit>=3.7.0",
-    "pytest>=8.0.0",
+    "pytest>=9.1.0",
     "pytest-cov>=5.0.0",
-    "pytest-asyncio>=0.23.0",
+    "pytest-asyncio>=1.4.0",
     "types-pyyaml>=6.0",
 ]
 
