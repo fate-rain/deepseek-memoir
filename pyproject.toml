@@ -28,35 +28,35 @@ classifiers = [
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
 ]
 dependencies = [
-    "openai>=1.40.0",
-    "litellm>=1.50.0",
+    "openai>=2.43.0",
+    "litellm>=1.89.3",
     "python-dotenv>=1.0.0",
     "pyyaml>=6.0",
-    "duckdb>=1.1.0",
+    "duckdb>=1.5.4",
     # torch 显式声明 + 在下面 [tool.uv.sources] 锁到 PyPI CPU index：
     # 本项目跑 bge-m3 embedding 用不到 NVIDIA CUDA，避免默认 Linux/x86_64 +
     # Linux/aarch64 拖入 5GB+ 的 nvidia-* 依赖（cuda-cudnn / cusparse / nvjitlink 等）
-    "torch>=2.0.0",
-    "sentence-transformers>=3.0.0",
-    "tqdm>=4.66.0",
+    "torch>=2.12.1",
+    "sentence-transformers>=5.6.0",
+    "tqdm>=4.68.3",
     "tenacity>=8.2.0",
-    "json-repair>=0.30.0",
+    "json-repair>=0.61.0",
     "pytz>=2024.1",
-    "fastapi>=0.110.0",
+    "fastapi>=0.138.0",
     "uvicorn[standard]>=0.27.0",
-    "sse-starlette>=2.0.0",
+    "sse-starlette>=3.4.5",
     "itsdangerous>=2.1.0",
     "zstandard>=0.22.0",
 ]
 
 [project.optional-dependencies]
 dev = [
-    "ruff>=0.6.0",
+    "ruff>=0.15.18",
     "mypy>=1.10.0",
     "pre-commit>=3.7.0",
-    "pytest>=8.0.0",
+    "pytest>=9.1.1",
     "pytest-cov>=5.0.0",
-    "pytest-asyncio>=0.23.0",
+    "pytest-asyncio>=1.4.0",
     "types-pyyaml>=6.0",
 ]
 
