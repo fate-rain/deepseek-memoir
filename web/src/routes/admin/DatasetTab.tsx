@@ -1,9 +1,19 @@
-import { useEffect, useState } from "react";
-import { CheckCircle2, RefreshCw, XCircle } from "lucide-react";
+import { useMemo, useState } from "react";
+import {
+  CalendarRange,
+  CheckCircle2,
+  Eye,
+  FileText,
+  HardDrive,
+  Layers,
+  MessageSquare,
+  RefreshCw,
+  XCircle,
+} from "lucide-react";
 
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import {
   Table,
   TableBody,
@@ -13,36 +23,85 @@ import {
   TableRow,
 } from "@/components/ui/table";
 
-import { fetchStatus, type ArtifactMeta, type PipelineStatus } from "./api";
+import { fetchStatus, type ArtifactMeta } from "./api";
+import {
+  EmptyRow,
+  ErrorState,
+  Loading,
+  PanelBody,
+  PanelHeader,
+  StatTile,
+} from "./components";
+import { fmtSize, fmtTs, shortPath } from "./format";
+import { usePersona } from "./persona";
+import { PreviewSheet, type PreviewTarget } from "./preview/PreviewSheet";
+import { useAsync } from "./useAsync";
 
 const ARTIFACT_ORDER = ["chunks", "l1", "l2", "l3", "l4", "l5"] as const;
 
-function fmtSize(bytes?: number): string {
-  if (bytes == null) return "-";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-  return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
+/** 蒸馏产物层名 → 抽屉查看目标；返回 null 表示该层暂不支持在线查看。 */
+function previewTargetOf(name: string): PreviewTarget | null {
+  if (
+    name === "chunks" ||
+    name === "l1" ||
+    name === "l2" ||
+    name === "l3" ||
+    name === "l4" ||
+    name === "l5"
+  ) {
+    return name;
+  }
+  return null;
 }
 
-function fmtMtime(mtime?: number): string {
-  if (!mtime) return "-";
-  return new Date(mtime * 1000).toLocaleString("zh-CN", { hour12: false });
+/** 把 "2025-03-01 04:16:00+00:00" 这类时间串压成日期。 */
+function dateOnly(s?: string | null): string {
+  if (!s) return "-";
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return m ? `${m[1]}-${m[2]}-${m[3]}` : s.slice(0, 10);
 }
 
-function shortPath(p: string): string {
-  const idx = p.indexOf("/personas/");
-  if (idx >= 0) return p.slice(idx + 1);
-  const idx2 = p.indexOf("/raws/");
-  if (idx2 >= 0) return p.slice(idx2 + 1);
-  return p;
+/** 估算消息时间跨度天数。 */
+function spanDays(min?: string | null, max?: string | null): number | null {
+  if (!min || !max) return null;
+  const a = Date.parse(min.replace(" ", "T"));
+  const b = Date.parse(max.replace(" ", "T"));
+  if (Number.isNaN(a) || Number.isNaN(b)) return null;
+  return Math.max(1, Math.round((b - a) / 86_400_000));
 }
 
-function ArtifactRow({ name, meta }: { name: string; meta: ArtifactMeta }) {
+function ViewButton({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
+  return (
+    <Button
+      variant="ghost"
+      size="sm"
+      className="h-7 gap-1 px-2 text-xs"
+      onClick={onClick}
+      disabled={disabled}
+    >
+      <Eye className="size-3" />
+      查看
+    </Button>
+  );
+}
+
+function ArtifactRow({
+  name,
+  meta,
+  onView,
+}: {
+  name: string;
+  meta: ArtifactMeta;
+  onView?: () => void;
+}) {
   return (
     <TableRow>
-      <TableCell className="font-mono text-xs uppercase">{name}</TableCell>
-      <TableCell className="text-xs text-muted-foreground" title={meta.path}>
+      <TableCell>
+        <span className="rounded bg-white/5 px-1.5 py-0.5 font-mono text-[11px] font-medium uppercase text-foreground">
+          {name}
+        </span>
+      </TableCell>
+      <TableCell className="max-w-[280px] truncate font-mono text-[11px] text-muted-foreground" title={meta.path}>
         {shortPath(meta.path)}
       </TableCell>
       <TableCell>
@@ -59,126 +118,147 @@ function ArtifactRow({ name, meta }: { name: string; meta: ArtifactMeta }) {
         )}
       </TableCell>
       <TableCell className="text-right text-xs tabular-nums">
-        {meta.n_items != null ? meta.n_items.toLocaleString() : "-"}
+        {meta.n_items != null ? meta.n_items.toLocaleString() : "—"}
       </TableCell>
-      <TableCell className="text-right text-xs tabular-nums">{fmtSize(meta.size)}</TableCell>
-      <TableCell className="text-xs">{fmtMtime(meta.mtime)}</TableCell>
+      <TableCell className="text-right text-xs tabular-nums text-muted-foreground">
+        {fmtSize(meta.size)}
+      </TableCell>
+      <TableCell className="text-right text-xs tabular-nums text-muted-foreground">
+        {fmtTs(meta.mtime)}
+      </TableCell>
+      <TableCell className="text-right">
+        {onView && meta.exists ? <ViewButton onClick={onView} /> : null}
+      </TableCell>
     </TableRow>
   );
 }
 
 export default function DatasetTab() {
-  const [data, setData] = useState<PipelineStatus | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const { persona } = usePersona();
+  const { data, error, loading, reload } = useAsync(() => fetchStatus(persona), [persona]);
+  const [preview, setPreview] = useState<PreviewTarget | null>(null);
 
-  const load = () => {
-    setLoading(true);
-    setError(null);
-    fetchStatus()
-      .then((d) => {
-        setData(d);
-        setLoading(false);
-      })
-      .catch((e: Error) => {
-        setError(e.message);
-        setLoading(false);
-      });
-  };
+  const stats = useMemo(() => {
+    if (!data) return null;
+    const arts = ARTIFACT_ORDER.map((n) => data.artifacts[n]).filter(Boolean) as ArtifactMeta[];
+    const present = arts.filter((a) => a.exists);
+    const totalSize =
+      arts.reduce((s, a) => s + (a.size ?? 0), 0) +
+      data.raws.reduce((s, r) => s + (r.size ?? 0), 0);
+    return {
+      nMsgs: data.msg_span?.n_msgs ?? 0,
+      days: spanDays(data.msg_span?.min_ts, data.msg_span?.max_ts),
+      minDate: dateOnly(data.msg_span?.min_ts),
+      maxDate: dateOnly(data.msg_span?.max_ts),
+      presentCount: present.length,
+      totalCount: arts.length,
+      totalSize,
+      nRaws: data.raws.length,
+    };
+  }, [data]);
 
-  useEffect(() => {
-    load();
-  }, []);
-
-  if (loading) return <div className="text-sm text-muted-foreground">加载中...</div>;
-  if (error)
-    return (
-      <Card>
-        <CardContent className="flex items-center gap-3 p-4">
-          <span className="text-sm text-destructive">加载失败：{error}</span>
-          <Button variant="outline" size="sm" onClick={load}>
-            <RefreshCw className="size-3" />
-            重试
-          </Button>
-        </CardContent>
-      </Card>
-    );
-  if (!data) return null;
+  if (error) return <ErrorState message={error} onRetry={reload} />;
+  if (loading && !data) return <Loading />;
+  if (!data || !stats) return null;
 
   return (
-    <div className="space-y-4">
-      <Card>
-        <CardHeader className="flex flex-row items-center justify-between space-y-0">
-          <div className="space-y-1">
-            <CardTitle className="text-sm">
-              persona <code className="text-primary">{data.persona_id}</code>
-            </CardTitle>
-            {data.msg_span && (
-              <p className="text-xs text-muted-foreground">
-                消息跨度 {data.msg_span.min_ts ?? "-"} → {data.msg_span.max_ts ?? "-"}
-                <span className="mx-2 opacity-50">·</span>
-                <span className="tabular-nums">
-                  {data.msg_span.n_msgs.toLocaleString()}
-                </span>{" "}
-                条
-              </p>
-            )}
-          </div>
-          <Button variant="outline" size="sm" onClick={load}>
-            <RefreshCw className="size-3" />
-            刷新
-          </Button>
-        </CardHeader>
-      </Card>
+    <div className="space-y-5">
+      <div className="flex items-center justify-between">
+        <div className="text-xs text-muted-foreground">
+          persona <code className="font-mono text-primary">{data.persona_id}</code> 的语料与蒸馏产物概览
+        </div>
+        <Button variant="outline" size="sm" onClick={reload} disabled={loading}>
+          <RefreshCw className={loading ? "size-3 animate-spin" : "size-3"} />
+          刷新
+        </Button>
+      </div>
+
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <StatTile
+          label="消息总数"
+          value={stats.nMsgs.toLocaleString()}
+          sub={`${stats.nRaws} 个原始 jsonl`}
+          icon={MessageSquare}
+        />
+        <StatTile
+          label="时间跨度"
+          value={stats.days != null ? `${stats.days} 天` : "—"}
+          sub={`${stats.minDate} → ${stats.maxDate}`}
+          icon={CalendarRange}
+        />
+        <StatTile
+          label="蒸馏层"
+          value={`${stats.presentCount}/${stats.totalCount}`}
+          sub="chunks · L1–L5"
+          icon={Layers}
+          tone={stats.presentCount === stats.totalCount ? "success" : "default"}
+        />
+        <StatTile
+          label="产物总大小"
+          value={fmtSize(stats.totalSize)}
+          sub="raws + 蒸馏产物"
+          icon={HardDrive}
+        />
+      </div>
 
       <Card>
-        <CardHeader>
-          <CardTitle className="text-xs uppercase tracking-wide text-muted-foreground">
-            原始 jsonl
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="p-0">
+        <PanelHeader
+          eyebrow="raw corpus"
+          title="原始语料"
+          desc="参与 pipeline 的 full_*.jsonl"
+          actions={
+            stats.nMsgs > 0 ? (
+              <ViewButton onClick={() => setPreview("msgs")} />
+            ) : undefined
+          }
+        />
+        <PanelBody className="p-0">
           <Table>
             <TableHeader>
               <TableRow>
                 <TableHead>路径</TableHead>
                 <TableHead className="text-right">大小</TableHead>
-                <TableHead>修改时间</TableHead>
+                <TableHead className="text-right">修改时间</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {data.raws.length === 0 ? (
-                <TableRow>
-                  <TableCell
-                    colSpan={3}
-                    className="py-6 text-center text-xs text-muted-foreground"
-                  >
-                    无 raws 文件
-                  </TableCell>
-                </TableRow>
+                <EmptyRow colSpan={3}>无 raws 文件</EmptyRow>
               ) : (
                 data.raws.map((r) => (
                   <TableRow key={r.path}>
-                    <TableCell className="font-mono text-xs">{shortPath(r.path)}</TableCell>
+                    <TableCell className="font-mono text-[11px]" title={r.path}>
+                      <span className="inline-flex items-center gap-1.5">
+                        <FileText className="size-3 shrink-0 text-muted-foreground" />
+                        {shortPath(r.path)}
+                      </span>
+                    </TableCell>
                     <TableCell className="text-right text-xs tabular-nums">
                       {fmtSize(r.size)}
                     </TableCell>
-                    <TableCell className="text-xs">{fmtMtime(r.mtime)}</TableCell>
+                    <TableCell className="text-right text-xs tabular-nums text-muted-foreground">
+                      {fmtTs(r.mtime)}
+                    </TableCell>
                   </TableRow>
                 ))
               )}
             </TableBody>
           </Table>
-        </CardContent>
+        </PanelBody>
       </Card>
 
       <Card>
-        <CardHeader>
-          <CardTitle className="text-xs uppercase tracking-wide text-muted-foreground">
-            蒸馏产物
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="p-0">
+        <PanelHeader
+          eyebrow="distilled"
+          title="蒸馏产物"
+          desc="五层蒸馏逐级落盘的结构化产物"
+          actions={
+            <Badge variant={stats.presentCount === stats.totalCount ? "success" : "warning"}>
+              {stats.presentCount}/{stats.totalCount} 就绪
+            </Badge>
+          }
+        />
+        <PanelBody className="p-0">
           <Table>
             <TableHeader>
               <TableRow>
@@ -187,19 +267,30 @@ export default function DatasetTab() {
                 <TableHead>状态</TableHead>
                 <TableHead className="text-right">条数</TableHead>
                 <TableHead className="text-right">大小</TableHead>
-                <TableHead>修改时间</TableHead>
+                <TableHead className="text-right">修改时间</TableHead>
+                <TableHead className="text-right">操作</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {ARTIFACT_ORDER.map((name) => {
                 const meta = data.artifacts[name];
                 if (!meta) return null;
-                return <ArtifactRow key={name} name={name} meta={meta} />;
+                const target = previewTargetOf(name);
+                return (
+                  <ArtifactRow
+                    key={name}
+                    name={name}
+                    meta={meta}
+                    onView={target ? () => setPreview(target) : undefined}
+                  />
+                );
               })}
             </TableBody>
           </Table>
-        </CardContent>
+        </PanelBody>
       </Card>
+
+      <PreviewSheet target={preview} persona={data.persona_id} onClose={() => setPreview(null)} />
     </div>
   );
 }

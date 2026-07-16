@@ -21,7 +21,7 @@ raws 目录约定（P0-6）：
 - 新增数据切出新 chunks 后只蒸馏新增部分，已有部分秒过缓存
 
 P2-4 之后：step 编排 / 事件协议都落在 analyzer/pipeline.py，
-本文件只负责 argparse、输入解析、数据骤减预检 + 一个把事件翻成 banner+tqdm 的 observer。
+本文件只负责 argparse、输入解析、数据骤减预检 + 一个把事件翻成统一 logger 日志的 observer。
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from analyzer.logging_setup import get_logger
 from analyzer.paths import (
     default_persona,
     persona_dir,
@@ -46,11 +47,7 @@ from analyzer.pipeline import (
 
 REPO_ROOT = Path(__file__).resolve().parent
 
-
-def banner(title: str) -> None:
-    print("\n" + "=" * 64)
-    print(f"  {title}")
-    print("=" * 64)
+logger = get_logger("pipeline")
 
 
 def _shrink_check(persona: str, jsonl: list[str]) -> None:
@@ -84,13 +81,16 @@ def _shrink_check(persona: str, jsonl: list[str]) -> None:
 
 
 def _make_cli_observer(persona: str):
-    """把 PipelineEvent 翻成原 banner+tqdm 风格输出，保证 CLI 行为零退化。
+    """把 PipelineEvent 翻成统一的 logger 日志，保证 CLI 行为零退化。
 
-    - step_start  → banner（与历史 main() 里的 banner 调用一一对应）
-    - step_progress → 不打印（distill 内部 tqdm 已经在打印进度条，避免重复）
-    - step_done   → preprocess 步骤打印旧 chunks 比对行；其它步骤静默（distill 自己 print 总结）
-    - step_failed → 打印错误
-    - done        → 全局完成 banner
+    每个 step 头 / 全局收尾统一走 `weflow.pipeline` logger，与各 step 内部
+    的 `INFO:` 进度行视觉一致（不再用 print 打 ==== banner）。
+
+    - step_start  → INFO 一行 step 标题
+    - step_progress → 不打印（distill 内部按 10% 节流打 logging 进度，避免重复）
+    - step_done   → preprocess 步骤打印旧 chunks 比对行；其它步骤静默（distill 自己 log 总结）
+    - step_failed → ERROR
+    - done        → 成功打 INFO（含耗时 + 下一步提示），失败打 ERROR
 
     `persona` 用于在 preprocess 完成时读旧 chunks 数对比（已在 build_chunks 调用之前预读过，
     但事件内只带 stats={'n_chunks': ...}，仍可独立计算 old_n）。
@@ -101,29 +101,32 @@ def _make_cli_observer(persona: str):
     def observer(ev: PipelineEvent) -> None:
         if ev.type == "step_start":
             assert ev.step is not None
-            banner(STEP_BANNERS[ev.step])
+            logger.info(STEP_BANNERS[ev.step])
         elif ev.type == "step_done":
             if ev.step == "preprocess":
                 stats = ev.payload.get("stats") or {}
                 n = stats.get("n_chunks", 0)
-                print(f"→ 切成 {n} 个会话片段（旧版本：{pre_old_n}）")
+                logger.info("预处理完成：切成 %d 个会话片段（旧版本：%d）", n, pre_old_n)
         elif ev.type == "step_failed":
             err = ev.payload.get("error", "未知错误")
-            print(f"\n[!] step={ev.step} 失败：{err}", file=sys.stderr)
+            logger.error("step=%s 失败：%s", ev.step, err)
         elif ev.type == "done":
             ok = ev.payload.get("succeeded", False)
             ms = ev.payload.get("duration_ms", 0)
             if ok:
-                banner(f"全部完成，耗时 {ms / 1000:.1f}s")
-                print("\n下一步：python server/run.py  &&  cd web && npm run dev  打开 Web UI")
+                logger.info("全部完成，耗时 %.1fs", ms / 1000)
+                logger.info("下一步：python server/run.py  &&  cd web && npm run dev  打开 Web UI")
             else:
                 fs = ev.payload.get("failed_step")
-                banner(f"流水线失败（step={fs}），耗时 {ms / 1000:.1f}s")
+                logger.error("流水线失败（step=%s），耗时 %.1fs", fs, ms / 1000)
 
     return observer
 
 
 def main() -> None:
+    from analyzer.logging_setup import setup_logging
+
+    setup_logging()
     parser = argparse.ArgumentParser(description="deepseek-memoir 离线流水线")
     parser.add_argument(
         "jsonl",

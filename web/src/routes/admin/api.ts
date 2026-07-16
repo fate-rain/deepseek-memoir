@@ -11,6 +11,8 @@ import { API_BASE } from "../../config";
 // ============================================================
 
 export type StepName =
+  | "pull"
+  | "merge"
   | "preprocess"
   | "l1"
   | "facts"
@@ -65,27 +67,7 @@ export interface PipelineStatus {
   raws: ArtifactMeta[];
   artifacts: Record<string, ArtifactMeta>;
   msg_span: MsgSpan | null;
-}
-
-export interface LlmCallsTotal {
-  calls: number;
-  cache_hit: number;
-  cost_usd: number;
-  prompt_tokens: number;
-  completion_tokens: number;
-  avg_latency_ms: number;
-}
-
-export interface LlmCallsBucket extends LlmCallsTotal {
-  key: string;
-}
-
-export interface LlmCallsResp {
-  persona_id: string;
-  since: string;
-  group_by: "model" | "prompt_version" | "day";
-  total: LlmCallsTotal;
-  buckets: LlmCallsBucket[];
+  can_sync: boolean;
 }
 
 export interface EvalRunSummary {
@@ -111,7 +93,10 @@ export interface EvalRunSummary {
   };
 }
 
+export type RunMode = "rerun" | "sync";
+
 export interface TriggerRunBody {
+  mode?: RunMode;
   from_step?: StepName;
   workers?: number;
   skip_vector?: boolean;
@@ -120,9 +105,79 @@ export interface TriggerRunBody {
   allow_test?: boolean;
 }
 
+export interface EvalJob {
+  status: "idle" | "running" | "succeeded" | "failed";
+  persona_id: string | null;
+  done: number;
+  total: number;
+  error: string | null;
+  result_file: string | null;
+  started_at: number | null;
+  finished_at: number | null;
+}
+
+export interface TriggerEvalBody {
+  workers?: number;
+  limit?: number | null;
+  category?: string | null;
+}
+
+// ---- 数据集在线查看（/api/pipeline/preview/*）----
+
+export interface MsgRow {
+  ts: number;
+  dt: string;
+  who: string;
+  type: number;
+  text: string | null;
+  msg_id: string | null;
+  reply_to: string | null;
+}
+
+export interface MsgsPreview {
+  persona_id: string;
+  total: number;
+  offset: number;
+  limit: number;
+  rows: MsgRow[];
+}
+
+export interface PagedItems {
+  persona_id: string;
+  total: number;
+  offset: number;
+  limit: number;
+  items: Record<string, unknown>[];
+}
+
+/** L1 与 chunks 均为「后端分页 + JSON 条目」同构结构。 */
+export type L1Preview = PagedItems;
+export type ChunksPreview = PagedItems;
+
+export type LayerName = "l2" | "l3" | "l4";
+
+export interface LayerPreview {
+  persona_id: string;
+  name: LayerName;
+  items: Record<string, unknown>[];
+}
+
+export interface L5Preview {
+  persona_id: string;
+  full: string | null;
+  core: string | null;
+  dynamic: string | null;
+}
+
 // ============================================================
 // fetch wrappers
 // ============================================================
+
+/** 给路径拼上 `?persona=`（admin 端点统一支持）。 */
+function withPersona(path: string, persona: string, extra?: Record<string, string>): string {
+  const q = new URLSearchParams({ persona, ...(extra ?? {}) });
+  return `${path}?${q.toString()}`;
+}
 
 async function getJson<T>(path: string): Promise<T> {
   const r = await fetch(`${API_BASE}${path}`, { credentials: "include" });
@@ -133,45 +188,120 @@ async function getJson<T>(path: string): Promise<T> {
   return r.json() as Promise<T>;
 }
 
-export async function fetchStatus(): Promise<PipelineStatus> {
-  return getJson<PipelineStatus>("/api/pipeline/status");
+async function sendJson<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const r = await fetch(`${API_BASE}${path}`, {
+    method,
+    headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+    credentials: "include",
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  });
+  if (!r.ok) {
+    let detail: string;
+    try {
+      detail = ((await r.json()) as { detail?: string }).detail ?? "";
+    } catch {
+      detail = await r.text().catch(() => "");
+    }
+    throw new Error(`${method} ${path} → ${r.status}: ${detail.slice(0, 200)}`);
+  }
+  if (r.status === 204) return undefined as T;
+  return r.json() as Promise<T>;
 }
 
-export async function fetchRuns(limit = 20): Promise<{ persona_id: string; runs: RunSummary[] }> {
-  return getJson(`/api/pipeline/runs?limit=${limit}`);
+export async function fetchStatus(persona: string): Promise<PipelineStatus> {
+  return getJson<PipelineStatus>(withPersona("/api/pipeline/status", persona));
 }
 
-export async function fetchRun(runId: string): Promise<{ persona_id: string; run: RunSummary }> {
-  return getJson(`/api/pipeline/runs/${runId}`);
+export async function fetchRuns(
+  persona: string,
+  limit = 20,
+): Promise<{ persona_id: string; runs: RunSummary[] }> {
+  return getJson(withPersona("/api/pipeline/runs", persona, { limit: String(limit) }));
 }
 
-export async function fetchLlmCalls(params: {
-  since?: string;
-  group_by?: "model" | "prompt_version" | "day";
-}): Promise<LlmCallsResp> {
-  const q = new URLSearchParams();
-  if (params.since) q.set("since", params.since);
-  if (params.group_by) q.set("group_by", params.group_by);
-  const qs = q.toString();
-  return getJson(`/api/llm-calls${qs ? `?${qs}` : ""}`);
+export async function fetchRun(
+  persona: string,
+  runId: string,
+): Promise<{ persona_id: string; run: RunSummary }> {
+  return getJson(withPersona(`/api/pipeline/runs/${runId}`, persona));
+}
+
+export async function triggerRun(
+  persona: string,
+  body: TriggerRunBody,
+): Promise<{ run_id: string; persona_id: string }> {
+  return sendJson("POST", withPersona("/api/pipeline/runs", persona), body);
+}
+
+export async function cancelRun(
+  persona: string,
+  runId: string,
+): Promise<{ ok: true; run_id: string }> {
+  return sendJson("DELETE", withPersona(`/api/pipeline/runs/${runId}`, persona));
 }
 
 export async function fetchEvals(limit = 50): Promise<{ runs: EvalRunSummary[] }> {
   return getJson(`/api/evals?limit=${limit}`);
 }
 
-export async function triggerRun(body: TriggerRunBody): Promise<{ run_id: string; persona_id: string }> {
-  const r = await fetch(`${API_BASE}/api/pipeline/runs`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    credentials: "include",
-    body: JSON.stringify(body),
-  });
-  if (!r.ok) {
-    const text = await r.text().catch(() => "");
-    throw new Error(`POST /api/pipeline/runs → ${r.status}: ${text}`);
-  }
-  return r.json();
+export async function triggerEval(
+  persona: string,
+  body: TriggerEvalBody = {},
+): Promise<EvalJob> {
+  return sendJson("POST", withPersona("/api/evals", persona), body);
+}
+
+export async function fetchEvalJob(): Promise<EvalJob> {
+  return getJson("/api/evals/job");
+}
+
+// ---- 数据集在线查看 ----
+
+export async function fetchMsgs(
+  persona: string,
+  offset: number,
+  limit: number,
+): Promise<MsgsPreview> {
+  return getJson(
+    withPersona("/api/pipeline/preview/msgs", persona, {
+      offset: String(offset),
+      limit: String(limit),
+    }),
+  );
+}
+
+export async function fetchL1(
+  persona: string,
+  offset: number,
+  limit: number,
+): Promise<L1Preview> {
+  return getJson(
+    withPersona("/api/pipeline/preview/l1", persona, {
+      offset: String(offset),
+      limit: String(limit),
+    }),
+  );
+}
+
+export async function fetchChunks(
+  persona: string,
+  offset: number,
+  limit: number,
+): Promise<ChunksPreview> {
+  return getJson(
+    withPersona("/api/pipeline/preview/chunks", persona, {
+      offset: String(offset),
+      limit: String(limit),
+    }),
+  );
+}
+
+export async function fetchLayer(persona: string, name: LayerName): Promise<LayerPreview> {
+  return getJson(withPersona(`/api/pipeline/preview/layer/${name}`, persona));
+}
+
+export async function fetchL5(persona: string): Promise<L5Preview> {
+  return getJson(withPersona("/api/pipeline/preview/l5", persona));
 }
 
 // ============================================================
@@ -183,11 +313,12 @@ export interface SseHandle {
 }
 
 export function subscribeRunEvents(
+  persona: string,
   runId: string,
   onEvent: (ev: PipelineEvent) => void,
   onClose?: () => void,
 ): SseHandle {
-  const url = `${API_BASE}/api/pipeline/runs/${runId}/sse`;
+  const url = `${API_BASE}${withPersona(`/api/pipeline/runs/${runId}/sse`, persona)}`;
   // P3-1：跨源时（如 dev 5173 → 8787）必须显式 withCredentials，cookie 才会带上
   const es = new EventSource(url, { withCredentials: true });
   es.onmessage = (e) => {

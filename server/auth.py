@@ -1,52 +1,70 @@
-"""链接 token 认证（P3-1）—— cookie 中间件、登录态依赖、全局 401 守卫。
+"""管理员 / 分享双体系认证 —— cookie 中间件、身份读取、守卫。
 
-设计要点：
+两套体系完全独立，且各自的载体不同，互不覆盖：
 
-- **cookie 用 starlette `SessionMiddleware`**：基于 itsdangerous 签名，
-  cookie 内仅存 `{"uid": <user_id>}`；secret 优先 env `WEFLOW_SECRET_KEY`，
-  缺省走 `auth.sqlite:meta.session_secret` 持久化（重启不踢用户下线）
-- **滑动续期**：starlette 每次响应若 session 非空都会重写 set-cookie
-  + max_age=90d，浏览器端的 cookie 过期时间天然滑动
-- **渐进式启用**：env `WEFLOW_AUTH_ENABLED=1` 才真正强制；默认关闭，
-  与现状（无 cookie 也能用 admin/chat）完全兼容，方便单测和老前端
-  在切换到带登录引导页之前继续工作
-- **`/api/login` 与 `/api/healthz` 永不要求登录**（chicken-and-egg + 健康检查）
+- **管理员**：starlette `SessionMiddleware` 签名 cookie（`weflow_session`）下的
+  `session["admin"] = True`。cookie 跨标签页共享——管理员是部署所有者，单一身份。
+- **分享**：**不进 cookie**，而是每个请求由前端在 `X-Weflow-Share` 头里带上分享
+  token（前端存在**每标签页独立**的 `sessionStorage`）。每条分享、每个标签页天然
+  隔离：同浏览器开多条分享链接互不影响，也不动管理员 cookie。
 
-调用契约：
+之所以分享走 header 而非 cookie：cookie 跨标签页共享，单槽会被后开的链接顶掉；
+per-tab `sessionStorage` + 每请求 header 才能做到"每条分享独立"。
 
-- `install_session_middleware(app)`：在 `app = FastAPI(...)` 之后立即调
-- `install_auth_guard(app)`：注册全局 HTTP middleware，按 path 强制 401
-- `get_current_user(request) -> User | None`：纯读，不抛
-- `Depends(require_login)`：抛 401（auth disabled 时放行返 None）
-- `Depends(require_host)`：抛 401（auth disabled 时同 require_login）
+渐进式启用：`WEFLOW_AUTH_ENABLED=1` 才强制；默认关闭，匿名即可用 chat/admin，
+与本地 dev / 单测向后兼容。`WEFLOW_DEMO_READONLY` 与之正交，挡公开演示站的写操作。
 """
 
 from __future__ import annotations
 
-import os
-
-from fastapi import HTTPException, Request, status
+from fastapi import Request, status
 from fastapi.responses import JSONResponse
 from starlette.middleware.sessions import SessionMiddleware
 
 from analyzer import auth_store
-from analyzer.auth_store import User
+from analyzer.auth_store import Share
+from analyzer.config import settings
 
 SESSION_COOKIE = "weflow_session"
 SESSION_MAX_AGE = 90 * 86400  # 90d
 
-# 永远不要求登录的路径前缀；其余 /api/* 在 auth_enabled() 时全部 401
-_EXEMPT_EXACT = {"/api/login", "/api/healthz"}
+# 分享 token 携带头（前端从 per-tab sessionStorage 取值放进来）。
+SHARE_HEADER = "x-weflow-share"
+
+# 管理后台前缀：`auth_enabled()` 时必须是管理员（`is_admin`）才放行。
+_ADMIN_PREFIXES = ("/api/admin", "/api/pipeline", "/api/evals")
+# 永远豁免登录/守卫的精确路径（登录入口本身 + 健康检查 + 启动上下文）。
+_EXEMPT_EXACT = {
+    "/api/healthz",
+    "/api/me",
+    "/api/admin/login",
+    "/api/admin/logout",
+    "/api/share/open",
+}
+
+# 只读模式下禁写的路径前缀（管理 + 流水线 + 评估触发）。chat / 登录 / 退出不在此列。
+# 注：只拦写方法（POST/DELETE/...），GET /api/evals 等读操作不受影响。
+_READONLY_PROTECTED_PREFIXES = ("/api/admin", "/api/pipeline", "/api/evals")
+_MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
 
 def auth_enabled() -> bool:
-    """`WEFLOW_AUTH_ENABLED=1` 才启用强制登录。默认关闭，向后兼容。"""
-    return os.environ.get("WEFLOW_AUTH_ENABLED", "0") == "1"
+    """`WEFLOW_AUTH_ENABLED=1` 才启用强制鉴权。默认关闭，向后兼容。"""
+    return settings.auth_enabled
 
 
 def cookie_secure() -> bool:
     """生产 https 必开（缺省关，避免本地 http 开发时 cookie 不发送）。"""
-    return os.environ.get("WEFLOW_COOKIE_SECURE", "0") == "1"
+    return settings.cookie_secure
+
+
+def demo_readonly() -> bool:
+    """`WEFLOW_DEMO_READONLY=1` 时公开演示站只读：拦管理/流水线写操作。"""
+    return settings.demo_readonly
+
+
+def _under(path: str, prefixes: tuple[str, ...]) -> bool:
+    return any(path == p or path.startswith(p + "/") for p in prefixes)
 
 
 # ============================================================
@@ -69,113 +87,113 @@ def install_session_middleware(app) -> None:
     )
 
 
-def install_auth_guard(app) -> None:
-    """注册全局 HTTP middleware：未登录访问保护路径返 401（仅 `auth_enabled()` 生效）。
+def install_readonly_guard(app) -> None:
+    """注册全局 HTTP middleware：`demo_readonly()` 开启时，对受保护前缀的写方法返 403。
 
-    用 path-based 黑名单（除豁免路径外的所有 `/api/*`）。
+    公开演示站专用——任何访客都能浏览/对话，但管理分享、触发流水线一律禁用。
+    与 auth guard 独立（本地 dev 关 auth 时不受影响）。
+    """
+
+    @app.middleware("http")
+    async def _readonly(request: Request, call_next):
+        if demo_readonly() and request.method in _MUTATING_METHODS:
+            if _under(request.url.path, _READONLY_PROTECTED_PREFIXES):
+                return JSONResponse(
+                    {"detail": "演示站为只读模式，已禁用该操作"},
+                    status_code=status.HTTP_403_FORBIDDEN,
+                )
+        return await call_next(request)
+
+
+def install_auth_guard(app) -> None:
+    """注册全局 HTTP middleware（仅 `auth_enabled()` 生效）：
+
+    - 管理后台前缀（`_ADMIN_PREFIXES`）：非管理员 → 401。
+    - 其余 `/api/*`（chat / meta 等）：既非管理员、又无有效分享 → 401。
+    - 豁免：登录入口、健康检查、启动上下文。
     """
 
     @app.middleware("http")
     async def _guard(request: Request, call_next):
         if not auth_enabled():
             return await call_next(request)
-        # CORS preflight (OPTIONS) 必须放行：guard 在 CORSMiddleware 内层，
-        # 拦下 OPTIONS 会导致浏览器跨域 POST 永远完不成 preflight。
+        # CORS preflight 必须放行（guard 在 CORSMiddleware 内层）。
         if request.method == "OPTIONS":
             return await call_next(request)
         path = request.url.path
-        if path.startswith("/api/") and path not in _EXEMPT_EXACT:
-            if get_current_user(request) is None:
+        if not path.startswith("/api/") or path in _EXEMPT_EXACT:
+            return await call_next(request)
+        if _under(path, _ADMIN_PREFIXES):
+            if not is_admin(request):
                 return JSONResponse(
-                    {"detail": "未登录或会话已过期"},
+                    {"detail": "需要管理员令牌"},
                     status_code=status.HTTP_401_UNAUTHORIZED,
                 )
+        elif not (is_admin(request) or current_share(request) is not None):
+            return JSONResponse(
+                {"detail": "需要分享链接才能访问"},
+                status_code=status.HTTP_401_UNAUTHORIZED,
+            )
         return await call_next(request)
 
 
 # ============================================================
-# 身份读取
+# 身份读取（纯读，不抛）
 # ============================================================
 
 
-def get_current_user(request: Request) -> User | None:
-    """从 session 拿 user，不存在/已禁用/已被删一律返 None；不抛。"""
+def _session(request: Request) -> dict | None:
+    """安全拿 session；SessionMiddleware 未挂载（纯单测）时返 None。"""
     try:
-        uid = request.session.get("uid")
+        return request.session
     except (AssertionError, AttributeError):
-        # SessionMiddleware 未挂载（如纯单测场景）→ 当作未登录
         return None
-    if not uid:
-        return None
-    try:
-        user = auth_store.get_user(int(uid))
-    except (ValueError, TypeError):
-        return None
-    if user is None or user.disabled_at is not None:
-        return None
-    return user
 
 
-def login_session(request: Request, user: User) -> None:
-    """把 user.id 写入 session（cookie 由 SessionMiddleware 自动续）。"""
-    request.session["uid"] = user.id
+def is_admin(request: Request) -> bool:
+    s = _session(request)
+    return bool(s and s.get("admin") is True)
 
 
-def logout_session(request: Request) -> None:
-    request.session.clear()
+def current_share(request: Request) -> Share | None:
+    """从 `X-Weflow-Share` 头解析当前分享（per-tab token）；无头/失效返 None。
 
-
-# ============================================================
-# Dependencies（FastAPI Depends 用）
-# ============================================================
-
-
-def require_login(request: Request) -> User | None:
-    """需登录的 dependency。
-
-    - `auth_enabled()` 为真：未登录抛 401
-    - `auth_enabled()` 为假：放行；如果碰巧有 cookie 也返对应 user，否则 None
-
-    业务端点签名按 `Optional[User]` 写即可。
+    每条分享独立：身份只在请求头里、不进 cookie，故同浏览器多标签页互不影响，
+    也不会与管理员 cookie 相互覆盖。
     """
-    user = get_current_user(request)
-    if not auth_enabled():
-        return user
-    if user is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="未登录或会话已过期",
-        )
-    return user
+    token = request.headers.get(SHARE_HEADER)
+    if not token:
+        return None
+    return auth_store.peek_share(token)
 
 
-def require_host(request: Request) -> User | None:
-    """需 host 角色的 dependency（admin 端点用）。
+# ============================================================
+# 管理员身份写入（cookie）
+# ============================================================
 
-    - `auth_enabled()` 为假：等同 `require_login`，不强制 host
-    - `auth_enabled()` 为真：未登录或非 host 一律 401
+
+def admin_login_session(request: Request) -> None:
+    request.session["admin"] = True
+
+
+def admin_logout_session(request: Request) -> None:
+    request.session.pop("admin", None)
+    request.session.pop("persona", None)
+
+
+def admin_selected_persona(request: Request) -> str | None:
+    """管理员在 session 里选中的 persona（多 persona 切换）；未选过返 None。
+
+    与 `session["admin"]` 同机制（签名 cookie，跨标签页共享）。合法性（persona
+    是否仍存在于 yaml）由调用方 `_resolve_persona` 校验，这里只做纯读。
     """
-    user = get_current_user(request)
-    if not auth_enabled():
-        return user
-    if user is None:
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="未登录")
-    if user.role != "host":
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="需要 host 权限")
-    return user
+    s = _session(request)
+    if not s:
+        return None
+    val = s.get("persona")
+    return val if isinstance(val, str) and val else None
 
 
-# ============================================================
-# 工具：返给前端的身份 payload
-# ============================================================
-
-
-def user_payload(user: User) -> dict:
-    """`/api/login` 与 `/api/me` 的统一返回格式。"""
-    return {
-        "user_id": user.id,
-        "display_name": user.display_name,
-        "role": user.role,
-        "member_id": user.member_id,
-        "persona_id": user.persona_id,
-    }
+def set_admin_persona(request: Request, persona_id: str) -> None:
+    """把管理员选中的 persona 写进 session。调用方须先校验 persona 合法且就绪。"""
+    request.session["persona"] = persona_id

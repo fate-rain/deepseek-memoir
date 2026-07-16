@@ -10,7 +10,6 @@ env 开关（O3-1）：
 
 from __future__ import annotations
 
-import os
 import sys
 from pathlib import Path
 
@@ -22,21 +21,15 @@ _ROOT = Path(__file__).resolve().parent.parent
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
-
-def _env_truthy(name: str) -> bool:
-    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
+from analyzer.config import settings
 
 
 def main() -> None:
-    host = os.environ.get("WEFLOW_BIND_HOST", "0.0.0.0")
-    port = int(os.environ.get("WEFLOW_BIND_PORT", "8787"))
-    dev = _env_truthy("WEFLOW_DEV")
-
     reload_kwargs: dict = {}
-    if dev:
+    if settings.dev:
         reload_kwargs = {"reload": True, "reload_dirs": ["server", "analyzer"]}
 
-    uvicorn.run("server.app:app", host=host, port=port, **reload_kwargs)
+    uvicorn.run("server.app:app", host=settings.bind_host, port=settings.bind_port, **reload_kwargs)
 
 
 if __name__ == "__main__":

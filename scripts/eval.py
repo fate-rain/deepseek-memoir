@@ -13,7 +13,7 @@
   text_delta → answer / tool_call → tools_used / done|error|max_rounds 退出。
 - LLM-as-judge：用 deepseek-v4-pro thinking=False，强制 JSON 输出，
   按 facts_covered / forbidden_hit 判定 is_correct，命中缓存第二次跑零成本。
-- 不评估 latency / cost；只输出 ROADMAP 要求的三项指标。
+- 不评估 latency / cost；只输出正确率相关的三项指标。
 """
 
 from __future__ import annotations
@@ -23,6 +23,7 @@ import json
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -41,7 +42,7 @@ _GOLDEN_PRIVATE = ROOT / "evals" / "golden.private.jsonl"
 _BASELINE_PUBLIC = ROOT / "evals" / "baseline.json"
 _BASELINE_PRIVATE = ROOT / "evals" / "baseline.private.json"
 
-# golden / baseline 联动选择（ROADMAP-V2 §4 O0-3）：
+# golden / baseline 联动选择：
 # - .private 是含真名的本地真实题/baseline，由 .gitignore 屏蔽
 # - 公开版是脱敏 minimal viable，给 CI / 外部贡献者用
 # - 一旦 GOLDEN_PATH 选了 .private，BASELINE_PATH 必须也指 .private，
@@ -427,6 +428,97 @@ def filter_items(
 
 
 # ============================================================
+# 跑题循环（CLI main 与 admin run_eval 共用）
+# ============================================================
+
+
+def _run_items(
+    items: list[dict],
+    persona: str,
+    *,
+    prior_by_id: dict[str, dict] | None = None,
+    prompt_version: str | None = None,
+    workers: int = 2,
+    on_progress: Callable[[int, int], None] | None = None,
+    log: bool = False,
+) -> list[dict]:
+    """并发跑全部题目，返回与 items 同序的结果列表。
+
+    `on_progress(done, total)` 每完成一题回调一次（admin 后台用来推进度）。
+    `log=True` 时把逐题 OK/X 打到 stderr（CLI 行为）。
+    """
+    prior_by_id = prior_by_id or {}
+    total = len(items)
+    results: dict[str, dict] = {}
+    with ThreadPoolExecutor(max_workers=workers) as ex:
+        fut_to_id = {
+            ex.submit(evaluate_one, it, persona, prior_by_id.get(it["id"]), prompt_version): it[
+                "id"
+            ]
+            for it in items
+        }
+        done = 0
+        for fut in as_completed(fut_to_id):
+            qid = fut_to_id[fut]
+            try:
+                results[qid] = fut.result()
+            except Exception as e:
+                results[qid] = {
+                    "id": qid,
+                    "error": f"evaluate_one 异常：{e}",
+                    "judge": {"is_correct": False, "forbidden_hit": False},
+                    "tool_recall_applicable": False,
+                    "tool_recall_hit": None,
+                    "category": next(it["category"] for it in items if it["id"] == qid),
+                }
+            done += 1
+            if log:
+                status = "OK" if results[qid].get("judge", {}).get("is_correct") else "X"
+                print(
+                    f"  [{done}/{total}] {qid} {status} ({results[qid].get('elapsed_ms', 0)}ms)",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            if on_progress is not None:
+                on_progress(done, total)
+    return [results[it["id"]] for it in items]
+
+
+def run_eval(
+    persona: str,
+    *,
+    workers: int = 2,
+    limit: int | None = None,
+    category: str | None = None,
+    only_id: str | None = None,
+    prompt_version: str | None = None,
+    on_progress: Callable[[int, int], None] | None = None,
+) -> Path:
+    """跑一次完整评估 → 写 evals/runs/<ts>_<commit>.json，返回结果文件路径。
+
+    被 admin 后台（server/eval_runs.py）复用，与 CLI `--baseline` / `--rejudge`
+    无关（那两条特殊路径仍在 main 里）。题集为空时抛 ValueError。
+    """
+    prompt_version = prompt_version or _current_prompt_version()
+    items = filter_items(load_golden(), category, only_id, limit)
+    if not items:
+        raise ValueError("没有匹配的题目")
+    ordered = _run_items(
+        items,
+        persona,
+        prompt_version=prompt_version,
+        workers=workers,
+        on_progress=on_progress,
+    )
+    metrics = aggregate(ordered)
+    ts = datetime.now(CN_TZ).strftime("%Y%m%d-%H%M%S")
+    commit = (git_commit() or "nogit")[:8]
+    target = RUNS_DIR / f"{ts}_{commit}.json"
+    dump_result(ordered, metrics, target, prompt_version=prompt_version)
+    return target
+
+
+# ============================================================
 # main
 # ============================================================
 
@@ -501,42 +593,15 @@ def main() -> int:
             file=sys.stderr,
         )
 
-    results: dict[str, dict] = {}
     t_start = time.time()
-    with ThreadPoolExecutor(max_workers=args.workers) as ex:
-        fut_to_id = {
-            ex.submit(
-                evaluate_one,
-                it,
-                args.persona,
-                prior_by_id.get(it["id"]),
-                prompt_version,
-            ): it["id"]
-            for it in items
-        }
-        done = 0
-        for fut in as_completed(fut_to_id):
-            qid = fut_to_id[fut]
-            try:
-                results[qid] = fut.result()
-            except Exception as e:
-                results[qid] = {
-                    "id": qid,
-                    "error": f"evaluate_one 异常：{e}",
-                    "judge": {"is_correct": False, "forbidden_hit": False},
-                    "tool_recall_applicable": False,
-                    "tool_recall_hit": None,
-                    "category": next(it["category"] for it in items if it["id"] == qid),
-                }
-            done += 1
-            status = "OK" if results[qid].get("judge", {}).get("is_correct") else "X"
-            print(
-                f"  [{done}/{len(items)}] {qid} {status} ({results[qid].get('elapsed_ms', 0)}ms)",
-                file=sys.stderr,
-                flush=True,
-            )
-
-    ordered = [results[it["id"]] for it in items]
+    ordered = _run_items(
+        items,
+        args.persona,
+        prior_by_id=prior_by_id,
+        prompt_version=prompt_version,
+        workers=args.workers,
+        log=True,
+    )
     metrics = aggregate(ordered)
     elapsed = time.time() - t_start
     print(f"总耗时 {elapsed:.1f}s", file=sys.stderr)

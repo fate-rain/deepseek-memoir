@@ -58,7 +58,7 @@ def test_hf_local_cache_dir_uses_hf_home(tmp_path: Path, monkeypatch: pytest.Mon
     monkeypatch.setenv("HF_HOME", str(tmp_path))
     p = store_mod._hf_local_cache_dir()
     assert str(tmp_path) in str(p)
-    assert "models--BAAI--bge-m3" in p.name
+    assert p.name == f"models--{store_mod.embedding_model().replace('/', '--')}"
 
 
 def test_has_complete_local_model_false_when_missing(
@@ -75,7 +75,7 @@ def test_has_complete_local_model_true_when_weights_and_config(
     snap = (
         tmp_path
         / "hub"
-        / f"models--{store_mod.EMBEDDING_MODEL.replace('/', '--')}"
+        / f"models--{store_mod.embedding_model().replace('/', '--')}"
         / "snapshots"
         / "abc123"
     )
@@ -151,3 +151,34 @@ def test_build_duckdb_loads_messages(
 def test_build_duckdb_rejects_empty_paths() -> None:
     with pytest.raises(ValueError, match="至少一个 jsonl"):
         store_mod.build_duckdb(persona="demo")
+
+
+# ============================================================
+# embedding 向量缓存
+# ============================================================
+
+
+def test_embed_cache_key_deterministic_and_scoped() -> None:
+    """同 (model, text) 稳定；换 model 或换 text 都应得到不同 key。"""
+    a = store_mod._embed_cache_key("m1", "你好")
+    assert a == store_mod._embed_cache_key("m1", "你好")
+    assert a != store_mod._embed_cache_key("m2", "你好")
+    assert a != store_mod._embed_cache_key("m1", "再见")
+
+
+def test_embed_cache_round_trip(tmp_persona_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """put 后能按 key 取回向量，未命中的 key 不返回。"""
+    import numpy as np
+
+    monkeypatch.setattr(paths_mod, "DATA_DIR", tmp_persona_dir.parent.parent)
+    con = store_mod._embed_cache_connect("demo")
+    vec = np.asarray([0.1, 0.2, 0.3], dtype=np.float32)
+    key = store_mod._embed_cache_key("BAAI/bge-base-zh-v1.5", "示例文本")
+    store_mod._embed_cache_put(con, [(key, "BAAI/bge-base-zh-v1.5", 3, vec.tobytes())])
+
+    got = store_mod._embed_cache_get(con, [key, "不存在的key"])
+    con.close()
+
+    assert "不存在的key" not in got
+    assert key in got
+    np.testing.assert_allclose(got[key], vec)

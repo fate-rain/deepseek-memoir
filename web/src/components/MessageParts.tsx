@@ -5,54 +5,14 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Download,
   ListChecks,
   Wrench,
 } from "lucide-react";
 
 import { MarkdownText } from "./markdown";
-
-const TOOL_LABEL: Record<string, string> = {
-  search_l1: "语义检索 · L1",
-  query_sql: "DuckDB · SQL",
-  get_window: "原始消息上下文",
-  get_month_profile: "月度画像 · L3",
-  get_week_profile: "周报 · L2",
-  get_fact: "事实库 · 单条",
-  list_facts: "事实库 · 列清单",
-  make_plan: "检索计划",
-  self_check: "回答前自检",
-};
-
-const ReasoningBlock: FC<{ text: string; running: boolean }> = ({ text, running }) => {
-  const [open, setOpen] = useState(false);
-  return (
-    <div className="my-2 rounded-lg border border-border bg-black/20">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-2 px-3 py-1.5 text-xs text-muted-foreground"
-      >
-        {open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
-        <span>思考过程{running ? "（进行中…）" : ""}</span>
-        <span className="ml-auto opacity-60">{text.length} 字</span>
-      </button>
-      {open && (
-        <pre className="max-h-72 overflow-y-auto whitespace-pre-wrap px-3 pb-3 text-[11px] leading-relaxed text-muted-foreground">
-          {text}
-        </pre>
-      )}
-    </div>
-  );
-};
-
-interface ToolCallPart {
-  type: "tool-call";
-  toolCallId: string;
-  toolName: string;
-  args?: Record<string, unknown>;
-  result?: unknown;
-  status?: { type: "running" | "complete" | "incomplete" };
-}
+import { Progress } from "./ui/progress";
+import { ReasoningBlock, ToolCallBlock, type ToolCallPart } from "./trace/blocks";
 
 interface PlanStepShape {
   tool?: unknown;
@@ -71,11 +31,17 @@ const PlanBlock: FC<{ part: ToolCallPart }> = ({ part }) => {
         onClick={() => setOpen((v) => !v)}
         className="flex w-full items-center gap-2 px-3 py-1.5 text-xs text-sky-300/90"
       >
-        {open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
-        <ListChecks className="size-3" />
-        <span className="font-medium">检索计划</span>
-        <span className="truncate text-[11px] text-sky-200/70">{goal}</span>
-        <span className="ml-auto text-[10px] opacity-70">{steps.length} 步</span>
+        {open ? (
+          <ChevronDown className="size-3 shrink-0" />
+        ) : (
+          <ChevronRight className="size-3 shrink-0" />
+        )}
+        <ListChecks className="size-3 shrink-0" />
+        <span className="shrink-0 whitespace-nowrap font-medium">检索计划</span>
+        <span className="min-w-0 flex-1 truncate text-[11px] text-sky-200/70">{goal}</span>
+        <span className="shrink-0 whitespace-nowrap text-[10px] opacity-70">
+          {steps.length} 步
+        </span>
       </button>
       {open && (
         <ol className="space-y-1.5 px-3 pb-3 pt-1 text-[11px] text-foreground/80">
@@ -132,67 +98,81 @@ const SelfCheckBlock: FC<{ part: ToolCallPart }> = ({ part }) => {
     <div className={`my-2 rounded-lg border ${colorBorder} ${colorBg}`}>
       <div className={`flex items-center gap-2 px-3 py-1.5 text-xs ${colorText}`}>
         {running ? (
-          <Wrench className="size-3" />
+          <Wrench className="size-3 shrink-0" />
         ) : ok ? (
-          <CheckCircle2 className="size-3" />
+          <CheckCircle2 className="size-3 shrink-0" />
         ) : (
-          <AlertTriangle className="size-3" />
+          <AlertTriangle className="size-3 shrink-0" />
         )}
-        <span className="font-medium">回答前自检</span>
-        <span className="text-[11px] opacity-80">
+        <span className="shrink-0 whitespace-nowrap font-medium">回答前自检</span>
+        <span className="shrink-0 whitespace-nowrap text-[11px] opacity-80">
           {running ? "判断中…" : ok ? "证据充分" : "需要补充"}
         </span>
         {advice && !running && (
-          <span className="ml-2 truncate text-[11px] text-foreground/70">· {advice}</span>
+          <span className="min-w-0 flex-1 truncate text-[11px] text-foreground/70">
+            · {advice}
+          </span>
         )}
       </div>
     </div>
   );
 };
 
-const ToolCallBlock: FC<{ part: ToolCallPart }> = ({ part }) => {
-  const [open, setOpen] = useState(false);
-  const running =
-    part.result === undefined && (!part.status || part.status.type === "running");
-  const label = TOOL_LABEL[part.toolName] ?? part.toolName;
+const MODEL_DOWNLOAD_TOOL = "__model_download__";
+
+const ModelProgressBlock: FC<{ part: ToolCallPart }> = ({ part }) => {
+  const a = (part.args ?? {}) as {
+    pct?: unknown;
+    downloaded_mb?: unknown;
+    total_mb?: unknown;
+    done?: unknown;
+    failed?: unknown;
+    message?: unknown;
+  };
+  const pct = typeof a.pct === "number" ? a.pct : 0;
+  const downloadedMb = typeof a.downloaded_mb === "number" ? a.downloaded_mb : undefined;
+  const totalMb = typeof a.total_mb === "number" ? a.total_mb : undefined;
+  const done = a.done === true;
+  const failed = a.failed === true;
+  const message = typeof a.message === "string" ? a.message : undefined;
+  const colorBorder = failed
+    ? "border-amber-500/40"
+    : done
+      ? "border-emerald-500/30"
+      : "border-sky-500/30";
+  const colorBg = failed
+    ? "bg-amber-500/10"
+    : done
+      ? "bg-emerald-500/5"
+      : "bg-sky-500/5";
+  const colorText = failed
+    ? "text-amber-300/90"
+    : done
+      ? "text-emerald-300/90"
+      : "text-sky-300/90";
   return (
-    <div className="my-2 rounded-lg border border-yellow-500/30 bg-yellow-500/5">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="flex w-full items-center gap-2 px-3 py-1.5 text-xs text-yellow-300/90"
-      >
-        {open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
-        <Wrench className="size-3" />
-        <span className="font-medium">{label}</span>
-        <span className="ml-auto text-[10px] opacity-70">
-          {running ? "执行中…" : "已完成"}
+    <div className={`my-2 rounded-lg border ${colorBorder} ${colorBg} px-3 py-2`}>
+      <div className={`flex items-center gap-2 text-xs ${colorText}`}>
+        {failed ? (
+          <AlertTriangle className="size-3" />
+        ) : done ? (
+          <CheckCircle2 className="size-3" />
+        ) : (
+          <Download className="size-3 animate-pulse" />
+        )}
+        <span className="font-medium">
+          {message ?? "正在下载向量模型（仅首次）"}
         </span>
-      </button>
-      {open && (
-        <div className="space-y-2 px-3 pb-3">
-          {part.args && Object.keys(part.args).length > 0 && (
-            <div>
-              <div className="text-[10px] uppercase tracking-wide text-muted-foreground">
-                参数
-              </div>
-              <pre className="mt-1 max-h-40 overflow-auto rounded bg-black/40 p-2 text-[11px] leading-relaxed text-foreground/90">
-                {JSON.stringify(part.args, null, 2)}
-              </pre>
+        {!failed && <span className="ml-auto tabular-nums opacity-80">{pct}%</span>}
+      </div>
+      {!failed && (
+        <div className="mt-2">
+          <Progress value={pct} className="h-1.5" />
+          {totalMb ? (
+            <div className="mt-1 text-[10px] text-muted-foreground">
+              {(downloadedMb ?? 0).toFixed(0)} / {totalMb} MB
             </div>
-          )}
-          {part.result !== undefined && (
-            <div>
-              <div className="text-[10px] uppercase tracking-wide text-muted-foreground">
-                返回
-              </div>
-              <pre className="mt-1 max-h-60 overflow-auto rounded bg-black/40 p-2 text-[11px] leading-relaxed text-foreground/90">
-                {typeof part.result === "string"
-                  ? part.result
-                  : JSON.stringify(part.result, null, 2)}
-              </pre>
-            </div>
-          )}
+          ) : null}
         </div>
       )}
     </div>
@@ -226,6 +206,7 @@ export const AssistantParts: FC = () => {
         }
         if (part.type === "tool-call") {
           const tc = part as unknown as ToolCallPart;
+          if (tc.toolName === MODEL_DOWNLOAD_TOOL) return <ModelProgressBlock part={tc} />;
           if (tc.toolName === "make_plan") return <PlanBlock part={tc} />;
           if (tc.toolName === "self_check") return <SelfCheckBlock part={tc} />;
           return <ToolCallBlock part={tc} />;

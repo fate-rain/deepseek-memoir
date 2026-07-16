@@ -1,10 +1,12 @@
-"""data/auth.sqlite —— 链接 token 认证 + 用户/角色管理（P3-1）。
+"""data/auth.sqlite —— 管理员令牌 + 分享凭证（解耦重构后）。
 
-为什么单独一个 store：
-- 账号系统**跨 persona**，不进 `data/personas/<id>/`
-- token 仅存 sha256 BLOB（明文只在创建时一次性返）；前缀 6 位用于 admin UI 辨识
-- 提供 `verify_token()` 给 `server/auth.py` 做登录校验
-- 提供 admin CRUD 给 `server/app.py` 的 `/api/admin/*` 端点
+两套完全独立的体系，共用本 store（都跨 persona，不进 data/personas/<id>/）：
+
+- **管理员体系** `admin_tokens`：部署所有者的登录令牌。明文仅创建时一次性返，
+  落库只存 sha256。`verify_admin_token()` 给 `server/auth.py` 做管理员登录校验。
+- **分享体系** `shares`：把"一份 persona 档案"分享出去的访问凭证。一条 share 绑
+  `persona_id` + `allowed_viewpoints`（视角白名单，空=全部允许，访客自选）。
+  分享凭证**不是用户账号**，与管理员令牌互不相干。
 
 线程模型：单例 `sqlite3.Connection(check_same_thread=False)` + 模块级 `_lock` 串行写。
 """
@@ -17,30 +19,29 @@ import sqlite3
 import threading
 import time
 from dataclasses import dataclass
-from typing import Any
 
+from .config import settings
 from .paths import auth_db_path
 
-VALID_ROLES = {"host", "party", "viewer"}
+VALID_VIEWPOINTS = ("p1", "p2", "objective")
 TOKEN_PREFIX_LEN = 6
 
 
 @dataclass(frozen=True)
-class User:
+class AdminToken:
     id: int
-    persona_id: str
-    role: str
-    member_id: str | None
-    display_name: str
-    disabled_at: int | None
+    token_prefix: str
+    label: str | None
+    last_used_at: int | None
+    revoked_at: int | None
     created_at: int
-    updated_at: int
 
 
 @dataclass(frozen=True)
-class Token:
+class Share:
     id: int
-    user_id: int
+    persona_id: str
+    allowed_viewpoints: list[str]  # 空列表 = 全部视角允许
     token_prefix: str
     label: str | None
     last_used_at: int | None
@@ -88,19 +89,8 @@ def get_con() -> sqlite3.Connection:
         con.execute("PRAGMA foreign_keys = ON")
         con.executescript(
             """
-            CREATE TABLE IF NOT EXISTS users (
+            CREATE TABLE IF NOT EXISTS admin_tokens (
                 id            INTEGER PRIMARY KEY AUTOINCREMENT,
-                persona_id    TEXT NOT NULL,
-                role          TEXT NOT NULL CHECK (role IN ('host','party','viewer')),
-                member_id     TEXT,
-                display_name  TEXT NOT NULL,
-                disabled_at   INTEGER,
-                created_at    INTEGER NOT NULL,
-                updated_at    INTEGER NOT NULL
-            );
-            CREATE TABLE IF NOT EXISTS tokens (
-                id            INTEGER PRIMARY KEY AUTOINCREMENT,
-                user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                 token_sha256  BLOB NOT NULL UNIQUE,
                 token_prefix  TEXT NOT NULL,
                 label         TEXT,
@@ -108,7 +98,18 @@ def get_con() -> sqlite3.Connection:
                 revoked_at    INTEGER,
                 created_at    INTEGER NOT NULL
             );
-            CREATE INDEX IF NOT EXISTS idx_tokens_user ON tokens(user_id);
+            CREATE TABLE IF NOT EXISTS shares (
+                id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+                persona_id         TEXT NOT NULL,
+                allowed_viewpoints TEXT NOT NULL DEFAULT '',
+                token_sha256       BLOB NOT NULL UNIQUE,
+                token_prefix       TEXT NOT NULL,
+                label              TEXT,
+                last_used_at       INTEGER,
+                revoked_at         INTEGER,
+                created_at         INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_shares_persona ON shares(persona_id);
             CREATE TABLE IF NOT EXISTS meta (
                 key    TEXT PRIMARY KEY,
                 value  TEXT NOT NULL
@@ -126,11 +127,8 @@ def get_or_create_secret_key() -> str:
     优先读 env `WEFLOW_SECRET_KEY`（生产环境推荐显式注入）；
     缺省则用 sqlite 持久化的随机值，保证重启不踢用户下线。
     """
-    import os
-
-    env = os.environ.get("WEFLOW_SECRET_KEY")
-    if env:
-        return env
+    if settings.secret_key:
+        return settings.secret_key
     con = get_con()
     with _lock:
         r = con.execute("SELECT value FROM meta WHERE key = 'session_secret'").fetchone()
@@ -152,17 +150,26 @@ def reset_con_for_tests() -> None:
 
 
 # ============================================================
-# 校验
+# allowed_viewpoints 序列化
 # ============================================================
 
 
-def _validate(role: str, member_id: str | None) -> None:
-    if role not in VALID_ROLES:
-        raise ValueError(f"role 必须是 {sorted(VALID_ROLES)} 之一，收到 {role!r}")
-    if role == "party" and not member_id:
-        raise ValueError("party 角色必须填 member_id")
-    if role == "viewer" and member_id:
-        raise ValueError("viewer 角色不允许填 member_id")
+def _ser_viewpoints(vps: list[str] | None) -> str:
+    """规整为受控子集的 csv；None/空 → ''（表示全部允许）。"""
+    if not vps:
+        return ""
+    bad = [v for v in vps if v not in VALID_VIEWPOINTS]
+    if bad:
+        raise ValueError(f"非法视角 {bad}；仅 {list(VALID_VIEWPOINTS)}")
+    # 去重并按 VALID_VIEWPOINTS 顺序输出，稳定
+    ordered = [v for v in VALID_VIEWPOINTS if v in set(vps)]
+    return ",".join(ordered)
+
+
+def _parse_viewpoints(s: str | None) -> list[str]:
+    if not s:
+        return []
+    return [v for v in s.split(",") if v in VALID_VIEWPOINTS]
 
 
 # ============================================================
@@ -170,23 +177,22 @@ def _validate(role: str, member_id: str | None) -> None:
 # ============================================================
 
 
-def _row_to_user(r: sqlite3.Row) -> User:
-    return User(
+def _row_to_admin_token(r: sqlite3.Row) -> AdminToken:
+    return AdminToken(
         id=r["id"],
-        persona_id=r["persona_id"],
-        role=r["role"],
-        member_id=r["member_id"],
-        display_name=r["display_name"],
-        disabled_at=r["disabled_at"],
+        token_prefix=r["token_prefix"],
+        label=r["label"],
+        last_used_at=r["last_used_at"],
+        revoked_at=r["revoked_at"],
         created_at=r["created_at"],
-        updated_at=r["updated_at"],
     )
 
 
-def _row_to_token(r: sqlite3.Row) -> Token:
-    return Token(
+def _row_to_share(r: sqlite3.Row) -> Share:
+    return Share(
         id=r["id"],
-        user_id=r["user_id"],
+        persona_id=r["persona_id"],
+        allowed_viewpoints=_parse_viewpoints(r["allowed_viewpoints"]),
         token_prefix=r["token_prefix"],
         label=r["label"],
         last_used_at=r["last_used_at"],
@@ -196,184 +202,162 @@ def _row_to_token(r: sqlite3.Row) -> Token:
 
 
 # ============================================================
-# Users CRUD
+# 管理员令牌
 # ============================================================
 
 
-def create_user(
-    *,
-    persona_id: str,
-    role: str,
-    display_name: str,
-    member_id: str | None = None,
-    token_label: str | None = None,
-) -> tuple[int, str]:
-    """新建用户 + 一条 token；返回 `(user_id, 明文 token)`，明文仅此一次。"""
-    _validate(role, member_id)
-    if not display_name:
-        raise ValueError("display_name 不能为空")
+def create_admin_token(label: str | None = None) -> str:
+    """铸造一条管理员令牌，返回明文（仅此一次）。"""
     con = get_con()
-    now = _now()
-    token = generate_token()
-    with _lock:
-        cur = con.execute(
-            "INSERT INTO users(persona_id, role, member_id, display_name, "
-            "created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (persona_id, role, member_id, display_name, now, now),
-        )
-        user_id = cur.lastrowid
-        con.execute(
-            "INSERT INTO tokens(user_id, token_sha256, token_prefix, label, created_at) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (user_id, _hash(token), _prefix(token), token_label, now),
-        )
-        con.commit()
-    return user_id, token
-
-
-def update_user(user_id: int, **fields: Any) -> bool:
-    """允许改：`display_name | role | member_id | disabled_at`。
-
-    `persona_id` **不允许**改（防止 cookie 飘到错误 persona）。
-    """
-    allowed = {"display_name", "role", "member_id", "disabled_at"}
-    bad = set(fields) - allowed
-    if bad:
-        raise ValueError(f"不允许修改字段：{sorted(bad)}（仅 {sorted(allowed)}）")
-    if not fields:
-        return False
-    con = get_con()
-    row = con.execute("SELECT role, member_id FROM users WHERE id = ?", (user_id,)).fetchone()
-    if row is None:
-        return False
-    if "role" in fields or "member_id" in fields:
-        new_role = fields.get("role", row["role"])
-        new_member = fields.get("member_id", row["member_id"])
-        _validate(new_role, new_member)
-    sets = ", ".join(f"{k} = ?" for k in fields) + ", updated_at = ?"
-    args = [*fields.values(), _now(), user_id]
-    with _lock:
-        cur = con.execute(f"UPDATE users SET {sets} WHERE id = ?", args)
-        con.commit()
-    return cur.rowcount > 0
-
-
-def delete_user(user_id: int) -> bool:
-    """硬删（cascade 删 tokens）。"""
-    con = get_con()
-    with _lock:
-        cur = con.execute("DELETE FROM users WHERE id = ?", (user_id,))
-        con.commit()
-    return cur.rowcount > 0
-
-
-def get_user(user_id: int) -> User | None:
-    con = get_con()
-    r = con.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
-    return _row_to_user(r) if r else None
-
-
-def list_users() -> list[User]:
-    con = get_con()
-    rows = con.execute("SELECT * FROM users ORDER BY id").fetchall()
-    return [_row_to_user(r) for r in rows]
-
-
-def count_hosts() -> int:
-    """统计所有 host 用户（含已 disabled 的，用于 init_admin idempotent 判定）。"""
-    con = get_con()
-    r = con.execute("SELECT COUNT(*) AS c FROM users WHERE role = 'host'").fetchone()
-    return r["c"]
-
-
-# ============================================================
-# Tokens CRUD
-# ============================================================
-
-
-def add_token(user_id: int, label: str | None = None) -> str:
-    """给已有用户加一条 token，返回明文（仅此一次）。"""
-    con = get_con()
-    if con.execute("SELECT id FROM users WHERE id = ?", (user_id,)).fetchone() is None:
-        raise ValueError(f"用户 {user_id} 不存在")
     token = generate_token()
     with _lock:
         con.execute(
-            "INSERT INTO tokens(user_id, token_sha256, token_prefix, label, created_at) "
-            "VALUES (?, ?, ?, ?, ?)",
-            (user_id, _hash(token), _prefix(token), label, _now()),
+            "INSERT INTO admin_tokens(token_sha256, token_prefix, label, created_at) "
+            "VALUES (?, ?, ?, ?)",
+            (_hash(token), _prefix(token), label, _now()),
         )
         con.commit()
     return token
 
 
-def revoke_token(token_id: int) -> bool:
+def verify_admin_token(token: str) -> bool:
+    """管理员登录校验：sha256 查 + 未吊销 → 更 last_used_at → True。"""
+    if not token:
+        return False
+    con = get_con()
+    with _lock:
+        r = con.execute(
+            "SELECT id FROM admin_tokens WHERE token_sha256 = ? AND revoked_at IS NULL",
+            (_hash(token),),
+        ).fetchone()
+        if r is None:
+            return False
+        con.execute("UPDATE admin_tokens SET last_used_at = ? WHERE id = ?", (_now(), r["id"]))
+        con.commit()
+    return True
+
+
+def list_admin_tokens() -> list[AdminToken]:
+    con = get_con()
+    rows = con.execute("SELECT * FROM admin_tokens ORDER BY id").fetchall()
+    return [_row_to_admin_token(r) for r in rows]
+
+
+def count_active_admin_tokens() -> int:
+    """未吊销的管理员令牌数（init_admin idempotent 判定用）。"""
+    con = get_con()
+    r = con.execute("SELECT COUNT(*) AS c FROM admin_tokens WHERE revoked_at IS NULL").fetchone()
+    return r["c"]
+
+
+def revoke_admin_token(token_id: int) -> bool:
     con = get_con()
     with _lock:
         cur = con.execute(
-            "UPDATE tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
+            "UPDATE admin_tokens SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
             (_now(), token_id),
         )
         con.commit()
     return cur.rowcount > 0
 
 
-def revoke_user_tokens(user_id: int) -> int:
-    """吊销该用户所有未吊销 token，返回吊销条数。"""
+def revoke_all_admin_tokens() -> int:
+    """吊销所有未吊销管理员令牌，返回条数（init_admin --reset 用）。"""
     con = get_con()
     with _lock:
         cur = con.execute(
-            "UPDATE tokens SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
-            (_now(), user_id),
+            "UPDATE admin_tokens SET revoked_at = ? WHERE revoked_at IS NULL",
+            (_now(),),
         )
         con.commit()
     return cur.rowcount
 
 
-def list_tokens(user_id: int) -> list[Token]:
-    con = get_con()
-    rows = con.execute("SELECT * FROM tokens WHERE user_id = ? ORDER BY id", (user_id,)).fetchall()
-    return [_row_to_token(r) for r in rows]
-
-
-def count_active_tokens(user_id: int) -> int:
-    con = get_con()
-    r = con.execute(
-        "SELECT COUNT(*) AS c FROM tokens WHERE user_id = ? AND revoked_at IS NULL",
-        (user_id,),
-    ).fetchone()
-    return r["c"]
-
-
 # ============================================================
-# 登录校验（给 server/auth.py 用）
+# 分享凭证
 # ============================================================
 
 
-def verify_token(token: str) -> User | None:
-    """`/api/login` 用：sha256 查 → 校验 revoked + user.disabled → 更 last_used_at → 返身份。
+def create_share(
+    *,
+    persona_id: str,
+    allowed_viewpoints: list[str] | None = None,
+    label: str | None = None,
+) -> tuple[int, str]:
+    """新建一条分享凭证，返回 `(share_id, 明文 token)`，明文仅此一次。"""
+    if not persona_id:
+        raise ValueError("persona_id 不能为空")
+    vps = _ser_viewpoints(allowed_viewpoints)
+    con = get_con()
+    token = generate_token()
+    now = _now()
+    with _lock:
+        cur = con.execute(
+            "INSERT INTO shares(persona_id, allowed_viewpoints, token_sha256, token_prefix, "
+            "label, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+            (persona_id, vps, _hash(token), _prefix(token), label, now),
+        )
+        share_id = cur.lastrowid
+        con.commit()
+    return share_id, token
 
-    校验失败一律返回 None（不区分原因，避免给攻击者侧信道）。
-    """
+
+def verify_share(token: str) -> Share | None:
+    """`/api/share/open` 用：sha256 查 + 未吊销 → 更 last_used_at → 返 Share。"""
     if not token:
         return None
     con = get_con()
     with _lock:
         r = con.execute(
-            """
-            SELECT t.id AS token_id, u.*
-            FROM tokens t JOIN users u ON u.id = t.user_id
-            WHERE t.token_sha256 = ? AND t.revoked_at IS NULL
-            """,
+            "SELECT * FROM shares WHERE token_sha256 = ? AND revoked_at IS NULL",
             (_hash(token),),
         ).fetchone()
         if r is None:
             return None
-        if r["disabled_at"] is not None:
-            return None
-        con.execute(
-            "UPDATE tokens SET last_used_at = ? WHERE id = ?",
-            (_now(), r["token_id"]),
+        con.execute("UPDATE shares SET last_used_at = ? WHERE id = ?", (_now(), r["id"]))
+        con.commit()
+        return _row_to_share(r)
+
+
+def peek_share(token: str) -> Share | None:
+    """只读解析：sha256 查 + 未吊销 → 返 Share，**不**更新 last_used_at。
+
+    给 `server/auth.py` 每请求解析当前分享用（避免每次 chat/meta 都写库）。
+    """
+    if not token:
+        return None
+    con = get_con()
+    r = con.execute(
+        "SELECT * FROM shares WHERE token_sha256 = ? AND revoked_at IS NULL",
+        (_hash(token),),
+    ).fetchone()
+    return _row_to_share(r) if r else None
+
+
+def get_share(share_id: int) -> Share | None:
+    """按 id 取 share（含已吊销，吊销态由调用方判断）。"""
+    con = get_con()
+    r = con.execute("SELECT * FROM shares WHERE id = ?", (share_id,)).fetchone()
+    return _row_to_share(r) if r else None
+
+
+def list_shares(persona_id: str | None = None) -> list[Share]:
+    con = get_con()
+    if persona_id:
+        rows = con.execute(
+            "SELECT * FROM shares WHERE persona_id = ? ORDER BY id DESC", (persona_id,)
+        ).fetchall()
+    else:
+        rows = con.execute("SELECT * FROM shares ORDER BY id DESC").fetchall()
+    return [_row_to_share(r) for r in rows]
+
+
+def revoke_share(share_id: int) -> bool:
+    con = get_con()
+    with _lock:
+        cur = con.execute(
+            "UPDATE shares SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
+            (_now(), share_id),
         )
         con.commit()
-        return _row_to_user(r)
+    return cur.rowcount > 0

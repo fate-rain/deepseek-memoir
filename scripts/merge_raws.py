@@ -26,6 +26,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
+from analyzer.logging_setup import get_logger
+
+logger = get_logger("merge")
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 RAWS_ROOT = REPO_ROOT / "data" / "raws"
 CHINA_TZ = timezone(timedelta(hours=8))
@@ -67,20 +71,24 @@ def _check_msg_ids(lines: list[str], src_name: str) -> None:
         if not obj.get("platformMessageId"):
             missing.append(i)
     if missing:
-        print(f"错误：在 {src_name} 检出 {len(missing)} 条消息缺 platformMessageId，拒绝合并")
-        print(f"      首条行号：{missing[:5]}（共 {len(missing)} 条）")
+        logger.error(
+            "在 %s 检出 %d 条消息缺 platformMessageId，拒绝合并（首条行号：%s，共 %d 条）",
+            src_name,
+            len(missing),
+            missing[:5],
+            len(missing),
+        )
         sys.exit(1)
 
 
 def _locate_full(persona_dir: Path) -> Path:
     matches = sorted(persona_dir.glob("full_*.jsonl"))
     if not matches:
-        print(f"错误：在 {persona_dir} 找不到 full_*.jsonl")
+        logger.error("在 %s 找不到 full_*.jsonl", persona_dir)
         sys.exit(1)
     if len(matches) > 1:
-        print(f"错误：检出 {len(matches)} 份 full_*.jsonl，请整理：")
-        for p in matches:
-            print(f"  · {p.relative_to(REPO_ROOT)}")
+        rels = "，".join(str(p.relative_to(REPO_ROOT)) for p in matches)
+        logger.error("检出 %d 份 full_*.jsonl，请整理：%s", len(matches), rels)
         sys.exit(1)
     return matches[0]
 
@@ -96,16 +104,16 @@ def _rel(p: Path) -> str:
 def merge(persona: str, incr_path: Path, apply: bool) -> int:
     persona_dir = RAWS_ROOT / persona
     if not persona_dir.exists():
-        print(f"错误：找不到 persona 目录 {persona_dir}")
+        logger.error("找不到 persona 目录 %s", persona_dir)
         return 1
     incr_path = incr_path.resolve()
     if not incr_path.exists():
-        print(f"错误：找不到增量文件 {incr_path}")
+        logger.error("找不到增量文件 %s", incr_path)
         return 1
 
     old_full = _locate_full(persona_dir)
-    print(f"[merge] 旧 full：{_rel(old_full)}")
-    print(f"[merge] 增量  ：{_rel(incr_path)}")
+    logger.info("merge 旧 full：%s", _rel(old_full))
+    logger.info("merge 增量  ：%s", _rel(incr_path))
 
     old_lines = _read_lines(old_full)
     incr_lines = _read_lines(incr_path)
@@ -140,12 +148,18 @@ def merge(persona: str, incr_path: Path, apply: bool) -> int:
 
     old_n = len(old_msgs)
     new_n = len(merged_msgs)
-    print(f"[merge] 消息数：{old_n}（旧 full）+ {len(incr_msgs)}（增量） → {new_n}（去重后）")
+    logger.info(
+        "merge 消息数：%d（旧 full）+ %d（增量） → %d（去重后）",
+        old_n,
+        len(incr_msgs),
+        new_n,
+    )
     if new_n < old_n * 0.95:
         pct = new_n / old_n * 100 if old_n else 0
-        print(
-            f"⚠️  合并后总数 {new_n} < 旧 × 95%（{pct:.1f}%），疑似增量夹带删除指令，"
-            "请人工核对后再 --apply"
+        logger.warning(
+            "合并后总数 %d < 旧 × 95%%（%.1f%%），疑似增量夹带删除指令，请人工核对后再 --apply",
+            new_n,
+            pct,
         )
 
     new_date = _last_message_date(incr_lines)
@@ -154,16 +168,16 @@ def merge(persona: str, incr_path: Path, apply: bool) -> int:
     archived_old = archive_dir / old_full.name
     archived_incr = archive_dir / incr_path.name
 
-    print(f"[merge] 新 full：{_rel(new_full)}")
-    print(f"[merge] 归档    ：{_rel(archived_old)}")
-    print(f"[merge]         {_rel(archived_incr)}")
+    logger.info("merge 新 full：%s", _rel(new_full))
+    logger.info("merge 归档    ：%s", _rel(archived_old))
+    logger.info("merge 归档    ：%s", _rel(archived_incr))
 
     if new_full.exists() and new_full.resolve() != old_full.resolve():
-        print(f"错误：目标 {new_full.name} 已存在，请人工核对")
+        logger.error("目标 %s 已存在，请人工核对", new_full.name)
         return 1
 
     if not apply:
-        print("\n  加 --apply 真合并")
+        logger.info("merge dry-run（加 --apply 真合并）")
         return 0
 
     out_lines = header_lines + member_lines + merged_msgs
@@ -176,12 +190,15 @@ def merge(persona: str, incr_path: Path, apply: bool) -> int:
     tmp.replace(new_full)
     shutil.move(str(incr_path), str(archived_incr))
 
-    print(f"\n[merge] 已生成 {_rel(new_full)} ✓")
-    print(f"[merge] 旧 full + 增量已归档到 {_rel(archive_dir)}/ ✓")
+    logger.info("merge 已生成 %s ✓", _rel(new_full))
+    logger.info("merge 旧 full + 增量已归档到 %s/ ✓", _rel(archive_dir))
     return 0
 
 
 def main() -> int:
+    from analyzer.logging_setup import setup_logging
+
+    setup_logging()
     parser = argparse.ArgumentParser(
         description="合并增量 jsonl 到 data/raws/<persona>/full_*.jsonl"
     )

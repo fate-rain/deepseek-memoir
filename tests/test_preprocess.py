@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from analyzer.preprocess import (
+    KEEP_TYPES,
     chunk_fingerprint,
     clean_text,
     extract_quoted,
@@ -174,6 +175,68 @@ def test_load_messages_dedup_and_filter(tmp_path: Path) -> None:
 
 def test_load_messages_empty_when_no_paths() -> None:
     assert load_messages() == []
+
+
+def test_load_messages_type_allowlist(tmp_path) -> None:
+    """只保留 type 0(text) / 25(reply)；图片/语音/视频/表情/链接/系统/撤回全丢。"""
+    rows = [
+        {
+            "_type": "message",
+            "type": 0,
+            "content": "正文",
+            "timestamp": 1,
+            "sender": "A",
+            "platformMessageId": "a",
+        },
+        {
+            "_type": "message",
+            "type": 25,
+            "content": "回复你",
+            "timestamp": 2,
+            "sender": "B",
+            "platformMessageId": "b",
+        },
+        {
+            "_type": "message",
+            "type": 2,
+            "content": "[语音]",
+            "timestamp": 3,
+            "sender": "A",
+            "platformMessageId": "c",
+        },
+        {
+            "_type": "message",
+            "type": 5,
+            "content": "[表情]",
+            "timestamp": 4,
+            "sender": "B",
+            "platformMessageId": "d",
+        },
+        {
+            "_type": "message",
+            "type": 7,
+            "content": "[链接]",
+            "timestamp": 5,
+            "sender": "A",
+            "platformMessageId": "e",
+        },
+        {
+            "_type": "message",
+            "type": 81,
+            "content": "撤回",
+            "timestamp": 6,
+            "sender": "B",
+            "platformMessageId": "f",
+        },
+    ]
+    f = tmp_path / "x.jsonl"
+    f.write_text("\n".join(json.dumps(r) for r in rows), encoding="utf-8")
+    msgs = load_messages(f)
+    assert [m["text"] for m in msgs] == ["正文", "回复你"]
+
+
+def test_keep_types_is_text_and_reply() -> None:
+    assert KEEP_TYPES == {0, 25}
 
 
 # ============================================================

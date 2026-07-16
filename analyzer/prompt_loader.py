@@ -10,15 +10,16 @@
 from __future__ import annotations
 
 import functools
-import os
 from pathlib import Path
+
+from .config import settings
 
 PROMPTS_ROOT = Path(__file__).resolve().parent.parent / "prompts"
 
 
 def current_version() -> str:
     """读取当前 prompt 版本（env 优先，缺省 `v1`）。"""
-    return os.environ.get("WEFLOW_PROMPT_VERSION", "v1")
+    return settings.prompt_version
 
 
 @functools.lru_cache(maxsize=128)

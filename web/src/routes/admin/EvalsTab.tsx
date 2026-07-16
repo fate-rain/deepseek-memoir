@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   CartesianGrid,
   Legend,
@@ -9,10 +9,11 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { RefreshCw } from "lucide-react";
+import { Ghost, LineChart as LineChartIcon, Loader2, Play, RefreshCw, Target, Wrench } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
+import { Progress } from "@/components/ui/progress";
 import {
   Table,
   TableBody,
@@ -22,7 +23,19 @@ import {
   TableRow,
 } from "@/components/ui/table";
 
-import { fetchEvals, type EvalRunSummary } from "./api";
+import { fetchEvalJob, fetchEvals, triggerEval, type EvalJob } from "./api";
+import {
+  EmptyRow,
+  EmptyState,
+  ErrorState,
+  Loading,
+  PanelBody,
+  PanelHeader,
+  StatTile,
+} from "./components";
+import { pct, shortDate } from "./format";
+import { usePersona } from "./persona";
+import { useAsync } from "./useAsync";
 
 function cssVar(name: string, fallback: string): string {
   if (typeof window === "undefined") return fallback;
@@ -37,8 +50,7 @@ const TOOLTIP_STYLE = {
     borderRadius: 8,
     fontSize: 12,
     color: "var(--popover-foreground)",
-    boxShadow:
-      "0 8px 24px -8px rgba(0,0,0,0.6), 0 2px 8px -2px rgba(0,0,0,0.4)",
+    boxShadow: "0 8px 24px -8px rgba(0,0,0,0.6), 0 2px 8px -2px rgba(0,0,0,0.4)",
   },
   labelStyle: { color: "var(--foreground)", fontWeight: 600, marginBottom: 4 },
   itemStyle: { color: "var(--foreground)" },
@@ -56,22 +68,119 @@ interface ChartPoint {
   n: number;
 }
 
-function shortDate(s?: string | null): string {
-  if (!s) return "-";
-  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
-  if (m) return `${m[2]}-${m[3]} ${m[4]}:${m[5]}`;
-  return s.slice(0, 16);
+// ============================================================
+// 触发评估的卡片（一键跑 + 进度轮询）
+// ============================================================
+
+function RunEvalCard({ onFinished }: { onFinished: () => void }) {
+  const { persona } = usePersona();
+  const [job, setJob] = useState<EvalJob | null>(null);
+  const [starting, setStarting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const prevStatus = useRef<string | undefined>(undefined);
+
+  useEffect(() => {
+    fetchEvalJob()
+      .then(setJob)
+      .catch(() => {
+        /* ignore */
+      });
+  }, []);
+
+  // 轮询：运行中每 2s 拉一次；从 running → 终态时刷新结果列表。
+  useEffect(() => {
+    if (job?.status !== "running") {
+      if (prevStatus.current === "running") onFinished();
+      prevStatus.current = job?.status;
+      return;
+    }
+    prevStatus.current = "running";
+    const t = window.setTimeout(() => {
+      fetchEvalJob()
+        .then(setJob)
+        .catch(() => {
+          /* ignore */
+        });
+    }, 2000);
+    return () => window.clearTimeout(t);
+  }, [job, onFinished]);
+
+  const running = job?.status === "running";
+
+  const onRun = async () => {
+    setStarting(true);
+    setError(null);
+    try {
+      const j = await triggerEval(persona, {});
+      setJob(j);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setStarting(false);
+    }
+  };
+
+  const pctVal = job && job.total > 0 ? Math.min(100, (job.done / job.total) * 100) : 0;
+
+  return (
+    <Card>
+      <PanelHeader
+        eyebrow="evaluation"
+        title={
+          <span className="inline-flex items-center gap-1.5">
+            触发评估
+            <code className="font-mono text-xs text-primary">{persona}</code>
+          </span>
+        }
+        desc="跑 golden 评估集（每题打 LLM，全局单并发），结果落 evals/runs/ 后自动刷新下方趋势。"
+        actions={
+          <Button size="sm" onClick={onRun} disabled={running || starting} className="gap-1.5">
+            {running || starting ? (
+              <Loader2 className="size-3.5 animate-spin" />
+            ) : (
+              <Play className="size-3.5" />
+            )}
+            {running ? "评估中..." : starting ? "启动中..." : "运行评估"}
+          </Button>
+        }
+      />
+      {(running || error || job?.status === "failed") && (
+        <PanelBody className="space-y-2">
+          {error && (
+            <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              {error}
+            </div>
+          )}
+          {job?.status === "failed" && !error && (
+            <div className="rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+              评估失败：{job.error}
+            </div>
+          )}
+          {running && (
+            <div className="space-y-1.5">
+              <div className="flex justify-between text-xs text-muted-foreground">
+                <span>评估进行中（persona {job?.persona_id}）</span>
+                <span className="tabular-nums">
+                  {job?.total ? `${job.done}/${job.total}` : "准备中..."}
+                </span>
+              </div>
+              {!!job?.total && <Progress value={pctVal} className="h-1.5" />}
+            </div>
+          )}
+        </PanelBody>
+      )}
+    </Card>
+  );
 }
 
-function pct(n: number | null | undefined): string {
-  if (n == null) return "-";
-  return `${(n * 100).toFixed(1)}%`;
-}
+// ============================================================
+// 主体
+// ============================================================
 
 export default function EvalsTab() {
-  const [runs, setRuns] = useState<EvalRunSummary[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const { data, error, loading, reload } = useAsync(() => fetchEvals(50), []);
+  const runs = useMemo(() => data?.runs ?? [], [data]);
+
   const [chartColors, setChartColors] = useState({
     accuracy: "#22c55e",
     toolRecall: "#22d3ee",
@@ -81,6 +190,8 @@ export default function EvalsTab() {
   });
 
   useEffect(() => {
+    // 主题色只能在挂载后读 DOM CSS 变量，故在 effect 里一次性同步。
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setChartColors({
       accuracy: cssVar("--chart-2", "#22c55e"),
       toolRecall: cssVar("--chart-1", "#22d3ee"),
@@ -88,24 +199,6 @@ export default function EvalsTab() {
       axis: cssVar("--muted-foreground", "#9ca3af"),
       grid: cssVar("--border", "rgba(255,255,255,0.08)"),
     });
-  }, []);
-
-  const load = () => {
-    setLoading(true);
-    setError(null);
-    fetchEvals(50)
-      .then((d) => {
-        setRuns(d.runs);
-        setLoading(false);
-      })
-      .catch((e: Error) => {
-        setError(e.message);
-        setLoading(false);
-      });
-  };
-
-  useEffect(() => {
-    load();
   }, []);
 
   const chartData = useMemo<ChartPoint[]>(() => {
@@ -124,45 +217,70 @@ export default function EvalsTab() {
       }));
   }, [runs]);
 
-  if (loading) return <div className="text-sm text-muted-foreground">加载中...</div>;
-  if (error)
-    return (
-      <Card>
-        <CardContent className="flex items-center gap-3 p-4">
-          <span className="text-sm text-destructive">{error}</span>
-          <Button variant="outline" size="sm" onClick={load}>
-            <RefreshCw className="size-3" />
-            重试
-          </Button>
-        </CardContent>
-      </Card>
-    );
+  const latest = runs[0];
+
+  if (error) return <ErrorState message={error} onRetry={reload} />;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
+      <RunEvalCard onFinished={reload} />
+
+      {latest && (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <StatTile
+            label="准确率"
+            value={pct(latest.metrics.accuracy)}
+            sub={`最近一次 · n=${latest.metrics.n}`}
+            icon={Target}
+            tone="success"
+          />
+          <StatTile
+            label="工具召回"
+            value={pct(latest.metrics.tool_recall)}
+            sub={`命中 ${latest.metrics.tool_hit}/${latest.metrics.tool_eligible}`}
+            icon={Wrench}
+            tone="primary"
+          />
+          <StatTile
+            label="幻觉率"
+            value={pct(latest.metrics.hallucination_rate)}
+            sub={`${latest.metrics.hallucinated} 题幻觉`}
+            icon={Ghost}
+            tone={latest.metrics.hallucination_rate > 0 ? "destructive" : "success"}
+          />
+        </div>
+      )}
+
       <Card>
-        <CardHeader className="flex flex-row items-center justify-between space-y-0">
-          <CardTitle className="text-sm">趋势（最近 {runs.length} 次评估）</CardTitle>
-          <Button variant="outline" size="sm" onClick={load}>
-            <RefreshCw className="size-3" />
-            刷新
-          </Button>
-        </CardHeader>
-        <CardContent>
-          {chartData.length === 0 ? (
-            <div className="rounded-md border border-dashed border-border px-3 py-8 text-center text-xs text-muted-foreground">
-              还没有评估数据。跑一次{" "}
-              <code className="rounded bg-muted px-1.5 py-0.5">
-                python scripts/eval.py
-              </code>{" "}
-              后再回来看。
-            </div>
+        <PanelHeader
+          eyebrow="trend"
+          title="趋势"
+          desc={`最近 ${runs.length} 次评估`}
+          actions={
+            <Button variant="outline" size="sm" onClick={reload}>
+              <RefreshCw className="size-3" />
+              刷新
+            </Button>
+          }
+        />
+        <PanelBody>
+          {loading && !data ? (
+            <Loading />
+          ) : chartData.length === 0 ? (
+            <EmptyState
+              icon={LineChartIcon}
+              title="还没有评估数据"
+              hint={
+                <>
+                  点上方「运行评估」或跑{" "}
+                  <code className="rounded bg-muted px-1.5 py-0.5">python scripts/eval.py</code>{" "}
+                  后再看趋势。
+                </>
+              }
+            />
           ) : (
             <ResponsiveContainer width="100%" height={280}>
-              <LineChart
-                data={chartData}
-                margin={{ top: 16, right: 24, bottom: 8, left: 8 }}
-              >
+              <LineChart data={chartData} margin={{ top: 16, right: 24, bottom: 8, left: 8 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke={chartColors.grid} />
                 <XAxis
                   dataKey="short"
@@ -216,16 +334,12 @@ export default function EvalsTab() {
               </LineChart>
             </ResponsiveContainer>
           )}
-        </CardContent>
+        </PanelBody>
       </Card>
 
       <Card>
-        <CardHeader>
-          <CardTitle className="text-xs uppercase tracking-wide text-muted-foreground">
-            明细
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="p-0">
+        <PanelHeader eyebrow="detail" title="明细" desc="历次评估逐行指标" />
+        <PanelBody className="p-0">
           <Table>
             <TableHeader>
               <TableRow>
@@ -241,14 +355,7 @@ export default function EvalsTab() {
             </TableHeader>
             <TableBody>
               {runs.length === 0 ? (
-                <TableRow>
-                  <TableCell
-                    colSpan={8}
-                    className="py-6 text-center text-xs text-muted-foreground"
-                  >
-                    暂无数据
-                  </TableCell>
-                </TableRow>
+                <EmptyRow colSpan={8}>暂无数据</EmptyRow>
               ) : (
                 runs.map((r) => (
                   <TableRow key={r.file}>
@@ -279,7 +386,7 @@ export default function EvalsTab() {
               )}
             </TableBody>
           </Table>
-        </CardContent>
+        </PanelBody>
       </Card>
     </div>
   );

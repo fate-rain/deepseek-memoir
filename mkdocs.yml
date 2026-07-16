@@ -1,0 +1,95 @@
+site_name: deepseek-memoir
+site_description: DeepSeek 驱动的本地化关系档案系统
+site_url: https://github.com/fate-rain/deepseek-memoir
+repo_url: https://github.com/fate-rain/deepseek-memoir
+repo_name: fate-rain/deepseek-memoir
+docs_dir: docs
+site_dir: site
+
+# 部分文档里有指向源码的 `../analyzer/...` 相对链接，
+# 在 GitHub 上展示时有效但 mkdocs 找不到本地 .md 兜底；中文标题的锚点
+# mkdocs 与 GitHub 的 slugify 算法不一致也会假阳性。
+# 这两类一律 ignore，保留真正的 docs 内部错误（页面缺失）由默认 warn 兜底。
+validation:
+  links:
+    not_found: ignore
+    anchors: ignore
+copyright: Copyright &copy; 2026 fate-rain · AGPL-3.0-or-later
+
+theme:
+  name: material
+  language: zh
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/weather-sunny
+        name: 切换到深色模式
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: indigo
+      accent: indigo
+      toggle:
+        icon: material/weather-night
+        name: 切换到浅色模式
+  features:
+    - navigation.instant
+    - navigation.tracking
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.indexes
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+
+plugins:
+  - search
+  - mermaid2
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+      slugify: !!python/object/apply:pymdownx.slugs.slugify
+        kwds: { case: lower }
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:mermaid2.fence_mermaid_custom
+  - pymdownx.tabbed:
+      alternate_style: true
+
+nav:
+  - 首页: index.md
+  - 入门:
+      - concepts/quickstart.md
+      - 五层蒸馏: concepts/five-layer-distillation.md
+      - 常见问题: concepts/faq.md
+  - 使用:
+      - 配置参考: CONFIG.md
+      - persona 管理: usage/persona.md
+      - 评估集: usage/evals.md
+      - 导入数据: usage/importers.md
+  - 架构:
+      - Agent 工具: architecture/agent-tools.md
+      - 回复助手: architecture/reply-assist.md
+      - Prompt 版本: architecture/prompt-versioning.md
+  - 运维:
+      - Docker 部署: ops/deploy.md
+      - 快照备份: ops/backup.md
+  - 贡献:
+      - contributing.md

@@ -18,59 +18,47 @@
     └── raws/<persona_id>/full_*.jsonl           # 原始 jsonl 输入（P0-6）
 
 env：
-- `WEFLOW_DATA_DIR`：覆盖默认 `data/`（测试隔离用，参见 P0-5）
+- `WEFLOW_DATA_DIR`：覆盖默认 `data/`（测试隔离用，参见 P0-5）；
+  实际读取走 [`analyzer.config.settings`](config.py)，本模块仅在 import 期 capture 一次
 
-persona 列表与默认值来自 `config/personas.yaml`：
-
-    personas:
-      demo:
-        display_name: 示例对象
-    default: demo
+persona 列表与默认值来自可写 registry `data/personas.sqlite`（见 personas_store.py，
+已废弃 config/personas.yaml）；由 admin 后台增删改查、上传语料登记。本模块下面 5 个
+读函数（load_personas / default_persona / weflow_talker / weflow_sessions /
+require_persona）统一转发到 personas_store，上层调用不感知存储介质变化。
 """
 
 from __future__ import annotations
 
-import os
-from functools import lru_cache
 from pathlib import Path
 
-import yaml
+from . import personas_store
+from .config import settings
 
-DATA_DIR = Path(os.environ.get("WEFLOW_DATA_DIR", "data"))
-
-_PERSONAS_CFG_PATH = Path(__file__).resolve().parent.parent / "config" / "personas.yaml"
+DATA_DIR = settings.data_dir
 
 
 # ============================================================
-# personas.yaml
+# persona registry（转发到 personas_store）
 # ============================================================
-
-
-@lru_cache(maxsize=1)
-def _load_personas_cfg() -> dict:
-    if not _PERSONAS_CFG_PATH.exists():
-        # 兜底：缺 yaml 时按 demo 单 persona 跑（首次跑会自动报「请准备 data/raws/demo/full_*.jsonl」）
-        return {"personas": {"demo": {"display_name": "示例对象"}}, "default": "demo"}
-    data = yaml.safe_load(_PERSONAS_CFG_PATH.read_text(encoding="utf-8")) or {}
-    personas = data.get("personas") or {}
-    if not isinstance(personas, dict) or not personas:
-        raise ValueError(f"{_PERSONAS_CFG_PATH} 缺 personas 段或为空，至少需要 1 个 persona")
-    default = data.get("default") or next(iter(personas.keys()))
-    if default not in personas:
-        raise ValueError(
-            f"{_PERSONAS_CFG_PATH} default={default!r} 不在 personas={list(personas)} 里"
-        )
-    return {"personas": personas, "default": default}
 
 
 def load_personas() -> dict[str, dict]:
-    """返回 {persona_id: {display_name: ...}}，永远至少 1 条。"""
-    return dict(_load_personas_cfg()["personas"])
+    """返回 {persona_id: {display_name, self_*, peer_*}}，永远至少 1 条（空库兜底 demo）。"""
+    return personas_store.list_all()
 
 
 def default_persona() -> str:
-    """`config/personas.yaml:default`；缺 yaml 时退回到 'weiwei'。"""
-    return _load_personas_cfg()["default"]
+    """default persona id（registry 空库时兜底 'demo'）。"""
+    return personas_store.get_default()
+
+
+def hidden_personas() -> set[str]:
+    """`WEFLOW_HIDDEN_PERSONAS` 逗号分隔集合；prod 用它藏掉 demo（示例对象）。
+
+    只影响列表展示 + default 回退 + 管理员选中校验，不删数据、不改 registry。
+    """
+    raw = settings.hidden_personas or ""
+    return {s.strip() for s in raw.split(",") if s.strip()}
 
 
 def require_persona(persona_id: str) -> str:
@@ -78,10 +66,63 @@ def require_persona(persona_id: str) -> str:
     personas = load_personas()
     if persona_id not in personas:
         raise ValueError(
-            f"未知 persona {persona_id!r}（可用：{sorted(personas)}）。"
-            f"请在 {_PERSONAS_CFG_PATH.relative_to(_PERSONAS_CFG_PATH.parent.parent)} 添加"
+            f"未知 persona {persona_id!r}（可用：{sorted(personas)}）。请在管理后台「档案」tab 登记"
         )
     return persona_id
+
+
+def weflow_talker(persona_id: str) -> str | None:
+    """读该 persona 的对方 wxid（registry 的 peer_wxid），作为 WeFlow 同步的 talker。
+
+    未配置返回 None（该 persona 不参与实时同步）。函数名保留 talker 领域语义，
+    底层字段已由 weflow_talker 列改名为 peer_wxid。
+    """
+    return (load_personas().get(persona_id) or {}).get("peer_wxid")
+
+
+def weflow_sessions() -> list[tuple[str, str, str]]:
+    """列出所有配置了对方 wxid（peer_wxid）的 persona，作为多会话仪表盘的会话集合。
+
+    返回 [(persona_id, talker, display_name), ...]，按 persona_id 排序。
+    没配 peer_wxid 的 persona（无 L5 实时档案）不入列。
+    """
+    out: list[tuple[str, str, str]] = []
+    for pid, cfg in sorted(load_personas().items()):
+        cfg = cfg or {}
+        talker = cfg.get("peer_wxid")
+        if talker:
+            out.append((pid, talker, cfg.get("display_name") or pid))
+    return out
+
+
+def reply_enabled_sessions() -> list[tuple[str, str, str]]:
+    """回复助手白名单：只列 `reply_enabled=1` 且配了 `peer_wxid` 的会话。
+
+    与 weflow_sessions() 的区别：后者供增量蒸馏（scheduler）全量消费，本函数供回复
+    助手，额外叠加白名单过滤。返回结构一致 [(persona_id, talker, display_name), ...]。
+    """
+    out: list[tuple[str, str, str]] = []
+    for pid, cfg in sorted(load_personas().items()):
+        cfg = cfg or {}
+        talker = cfg.get("peer_wxid")
+        if talker and cfg.get("reply_enabled"):
+            out.append((pid, talker, cfg.get("display_name") or pid))
+    return out
+
+
+def sync_enabled_sessions() -> list[tuple[str, str, str]]:
+    """定时增量蒸馏白名单：只列 `sync_enabled=1` 且配了 `peer_wxid` 的会话。
+
+    与 weflow_sessions() 的区别：后者是"全量"（手动 sync 反查仍用它），本函数专供
+    scheduler 定时循环，额外叠加白名单过滤。返回结构一致 [(persona_id, talker, display_name), ...]。
+    """
+    out: list[tuple[str, str, str]] = []
+    for pid, cfg in sorted(load_personas().items()):
+        cfg = cfg or {}
+        talker = cfg.get("peer_wxid")
+        if talker and cfg.get("sync_enabled"):
+            out.append((pid, talker, cfg.get("display_name") or pid))
+    return out
 
 
 # ============================================================
@@ -155,6 +196,11 @@ def l1_vec_path(persona_id: str) -> Path:
     return persona_dir(persona_id) / "l1_vec.duckdb"
 
 
+def embed_cache_path(persona_id: str) -> Path:
+    """embedding 向量缓存（按 model+文本 复用，支持切回模型/增量只编码新增）。"""
+    return persona_dir(persona_id) / "embed_cache.duckdb"
+
+
 def members_path(persona_id: str) -> Path:
     return persona_dir(persona_id) / "members.json"
 
@@ -179,13 +225,43 @@ def llm_calls_db_path(persona_id: str) -> Path:
     return persona_dir(persona_id) / "llm_calls.sqlite"
 
 
+def reply_session_path(persona_id: str) -> Path:
+    """data/personas/<id>/reply_session.json：回复助手会话态（军师主线 + 轮次号）。
+
+    运行时态（与 .weflow_sync.json 同族）：易失、可丢弃、不进快照、不纳入 health_check。
+    损坏 / 缺失时调用方自愈当空，不报警。
+    """
+    return persona_dir(persona_id) / "reply_session.json"
+
+
 def pipeline_runs_db_path(persona_id: str) -> Path:
     return persona_dir(persona_id) / "pipeline_runs.sqlite"
+
+
+def reply_history_db_path(persona_id: str) -> Path:
+    """data/personas/<id>/reply_history.sqlite：回复助手逐轮历史归档。
+
+    持久态、不可重建（不记就永远没有）；缺失自愈当空、不纳入 health_check、不进快照。
+    """
+    return persona_dir(persona_id) / "reply_history.sqlite"
+
+
+def chat_history_db_path(persona_id: str) -> Path:
+    """data/personas/<id>/chat_threads.sqlite：关系全景顾问多会话历史。
+
+    持久态、不可重建（不记就永远没有）；缺失自愈当空、不纳入 health_check、不进快照。
+    """
+    return persona_dir(persona_id) / "chat_threads.sqlite"
 
 
 # --- raws ---
 def raws_dir(persona_id: str) -> Path:
     return DATA_DIR / "raws" / persona_id
+
+
+def weflow_sync_path(persona_id: str) -> Path:
+    """data/raws/<persona>/.weflow_sync.json：WeFlow 增量同步水位（已被 data/ gitignore）。"""
+    return raws_dir(persona_id) / ".weflow_sync.json"
 
 
 # --- 顶级（跨 persona）---

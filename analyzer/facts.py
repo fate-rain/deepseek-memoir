@@ -32,13 +32,15 @@ from pathlib import Path
 from typing import Any
 
 import duckdb
-from tqdm import tqdm
 
 from .client import call_llm_json
+from .logging_setup import get_logger, log_progress
 from .members import load_members
 from .paths import facts_db_path
 from .paths import l1_path as _l1_path
 from .prompts import FACT_EXTRACT_SYSTEM, FACT_EXTRACT_USER
+
+logger = get_logger("facts")
 
 # 每段 L1 最多抽 N 条事实，避免噪声膨胀（prompt 里也写一遍硬约束）
 MAX_FACTS_PER_CHUNK = 8
@@ -154,9 +156,9 @@ def _migrate_legacy_schema(con: duckdb.DuckDBPyConnection) -> None:
     """
     if _table_exists(con, "facts") and _has_persona_column(con, "facts"):
         personas = [r[0] for r in con.execute("SELECT DISTINCT persona FROM facts").fetchall()]
-        print(
-            f"[facts] 检测到旧 schema（facts.persona 列存在，分区：{personas}），"
-            "自动重建为 per-persona 单分区表"
+        logger.warning(
+            "facts 检测到旧 schema（facts.persona 列存在，分区：%s），自动重建为 per-persona 单分区表",
+            personas,
         )
         con.execute("BEGIN")
         try:
@@ -187,9 +189,8 @@ def _migrate_legacy_schema(con: duckdb.DuckDBPyConnection) -> None:
     if _table_exists(con, "facts_processed_chunks") and _has_persona_column(
         con, "facts_processed_chunks"
     ):
-        print(
-            "[facts] 检测到旧 schema（facts_processed_chunks.persona 列存在），"
-            "自动重建为单列 chunk_id PK"
+        logger.warning(
+            "facts 检测到旧 schema（facts_processed_chunks.persona 列存在），自动重建为单列 chunk_id PK"
         )
         con.execute("BEGIN")
         try:
@@ -547,7 +548,7 @@ def extract_all_facts(
     """
     l1_path = Path(l1_path) if l1_path else _l1_path(persona)
     if not l1_path.exists():
-        print(f"[facts] 未找到 {l1_path}，请先跑 L1 蒸馏")
+        logger.warning("facts 未找到 %s，请先跑 L1 蒸馏", l1_path)
         return {
             "processed": 0,
             "skipped": 0,
@@ -562,9 +563,12 @@ def extract_all_facts(
     processed = _load_processed(persona)
 
     todo = [r for r in records if str(r.get("id")) not in processed]
-    print(
-        f"[facts] persona={persona} 总 {len(records)} 段 L1，"
-        f"已处理 {len(processed)}，本次抽取 {len(todo)}"
+    logger.info(
+        "facts persona=%s 总 %d 段 L1，已处理 %d，本次抽取 %d",
+        persona,
+        len(records),
+        len(processed),
+        len(todo),
     )
 
     stats = {
@@ -583,18 +587,18 @@ def extract_all_facts(
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
         futures = {ex.submit(extract_facts_one, r, p1.name, p2.name, persona): r for r in todo}
-        for fut in tqdm(
-            concurrent.futures.as_completed(futures),
-            total=len(todo),
-            desc="facts 抽取",
-        ):
+        n_todo = len(todo)
+        seen = 0
+        for fut in concurrent.futures.as_completed(futures):
             rec = futures[fut]
             chunk_id = str(rec.get("id"))
+            seen += 1
+            log_progress(logger, "facts 抽取", seen, n_todo)
             try:
                 facts = fut.result()
             except Exception as e:
                 stats["failed"] += 1
-                print(f"  ! chunk {chunk_id} 抽取失败：{e}")
+                logger.warning("chunk %s 抽取失败：%s", chunk_id, e)
                 continue
 
             when = _ts_from_l1(rec)
@@ -611,9 +615,12 @@ def extract_all_facts(
             )
             stats["processed"] += 1
 
-    print(
-        f"[facts] 完成：新增 {stats['inserted']} / promote {stats['promoted']} "
-        f"/ keep {stats['kept']} / 失败 {stats['failed']}"
+    logger.info(
+        "facts 完成：新增 %d / promote %d / keep %d / 失败 %d",
+        stats["inserted"],
+        stats["promoted"],
+        stats["kept"],
+        stats["failed"],
     )
     return stats
 
@@ -690,7 +697,10 @@ def get_fact_history(key: str, persona: str) -> list[dict]:
 if __name__ == "__main__":
     import argparse
 
+    from .logging_setup import setup_logging
     from .paths import default_persona
+
+    setup_logging()
 
     parser = argparse.ArgumentParser(description="长期事实库：从 L1 抽取并入库")
     parser.add_argument("--persona", default=default_persona(), help="persona id")
@@ -712,5 +722,5 @@ if __name__ == "__main__":
     else:
         if args.reset:
             reset_db(args.persona)
-            print("[facts] 已清空表")
+            logger.info("facts 已清空表")
         extract_all_facts(persona=args.persona, workers=args.workers)

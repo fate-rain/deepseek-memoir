@@ -31,8 +31,11 @@ import yaml
 from dotenv import load_dotenv
 from tenacity import retry, stop_after_attempt, wait_exponential
 
+from .logging_setup import get_logger
 from .paths import llm_cache_db_path, llm_calls_db_path
 from .prompt_loader import current_version as _current_prompt_version
+
+logger = get_logger("client")
 
 MODELS_CFG_PATH = Path(__file__).resolve().parent.parent / "config" / "models.yaml"
 
@@ -61,7 +64,11 @@ def _load_models_cfg() -> dict[str, str]:
     global _models_cfg
     if _models_cfg is not None:
         return _models_cfg
-    defaults = {"fast": "deepseek/deepseek-v4-flash", "pro": "deepseek/deepseek-v4-pro"}
+    defaults = {
+        "fast": "deepseek/deepseek-v4-flash",
+        "pro": "deepseek/deepseek-v4-pro",
+        "embedding": "BAAI/bge-base-zh-v1.5",
+    }
     try:
         with open(MODELS_CFG_PATH, encoding="utf-8") as f:
             data = yaml.safe_load(f) or {}
@@ -81,6 +88,8 @@ def __getattr__(name: str) -> Any:
         return _load_models_cfg()["fast"]
     if name == "MODEL_PRO":
         return _load_models_cfg()["pro"]
+    if name == "MODEL_EMBEDDING":
+        return _load_models_cfg()["embedding"]
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
@@ -146,6 +155,10 @@ def _get_calls_con(persona: str) -> sqlite3.Connection:
         path = llm_calls_db_path(persona)
         path.parent.mkdir(parents=True, exist_ok=True)
         con = sqlite3.connect(str(path), check_same_thread=False)
+        # WAL + synchronous=NORMAL：日志库写入频繁，进程被强杀时 WAL 比默认
+        # rollback journal 抗损坏能力更强（历史上这里出现过 malformed 损坏）。
+        con.execute("PRAGMA journal_mode=WAL")
+        con.execute("PRAGMA synchronous=NORMAL")
         con.execute(
             """
             CREATE TABLE IF NOT EXISTS llm_calls (
@@ -208,7 +221,7 @@ def _log_call(
             )
             con.commit()
     except Exception as e:
-        print(f"[llm_calls] log 写入失败（已忽略）：{e}")
+        logger.warning("llm_calls log 写入失败（已忽略）：%s", e)
 
 
 def _cache_key(model: str, messages: list[dict], extra: dict[str, Any]) -> str:

@@ -8,7 +8,6 @@ exclude = [
     "snapshots",
     "tmp",
     "evals/runs",
-    "docs/internal",
     "web",
 ]
 

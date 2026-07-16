@@ -7,12 +7,12 @@
 #   bash scripts/sync_to_public.sh --dst /tmp/deepseek-memoir  # 自定义目标
 #
 # 流程：
-#   1. rsync 私有仓 → dst（排除 .git / .cursor / data / 真实 jsonl / docs/internal / *.private.* 等）
+#   1. rsync 私有仓 → dst（排除 .git / .cursor / data / 真实 jsonl / docs/plans / *.private.* 等）
 #   2. 用 sed 剥掉 config/personas.yaml 里的真名 persona 块（仅留 demo）
 #   3. 跑严格扫描（O-1-2 三条 + .secrets-patterns.local 注入），任何命中即 abort
 #
-# 这个脚本是 ROADMAP-V2 §3 O-1-3 + O-1-4 的执行入口；公开仓的所有 commit
-# 都应该走这个脚本（永远不会直接在公开仓里改 / 永远不会从公开仓 pull 回私有仓）。
+# 公开仓的所有 commit 都应该走这个脚本
+# （永远不会直接在公开仓里改 / 永远不会从公开仓 pull 回私有仓）。
 
 set -euo pipefail
 
@@ -60,14 +60,25 @@ EXCLUDES=(
   # 隐私
   --exclude=.cursor/plans/
   --exclude=.cursor/rules/
-  --exclude=docs/internal/
+  # 开发计划（含真名引用 / 真实 wxid 抽测记录 / 内部实现细节，不外发）
+  # docs/ 的开源白名单以 mkdocs.yml nav 为准：index/concepts/CONFIG/usage/architecture/ops/contributing
+  --exclude=docs/plans/
+  --exclude=docs/superpowers/
   --exclude=*.private.*
+  # 本机运维笔记 / 待办（含明文密钥、内网拓扑，*.local 被 gitignore 但 rsync 需显式排除）
+  --exclude=*.local.md
+  --exclude=.env
   --exclude=.env.local
+  --exclude=.env.prod
   --exclude=.secrets-patterns.local
-  # 私有工程史（含双仓决策 / 本机绝对路径 / 内部时间线，不应外发）
-  --exclude=docs/ROADMAP-V2.md
-  # 内部存储手册（含本机数据规模 / 成本估算 / 内部版本号 P1-x，开发自用）
-  --exclude=docs/STORAGE.md
+  # mkdocs 构建产物（含 STORAGE/ROADMAP 等私有文档的 HTML 渲染版，绝不外发）
+  --exclude=site/
+  # 编辑器 / 隔离工作区残留
+  --exclude=.vscode/
+  --exclude=.worktrees/
+  # baked demo 里的 LLM 磁盘缓存 / 调用日志（含成本指标，不进公开仓）
+  --exclude=examples/baked/*/llm_cache.duckdb
+  --exclude=examples/baked/*/llm_calls.sqlite
   # 节点产物
   --exclude=web/node_modules/
   --exclude=web/dist/
@@ -90,67 +101,49 @@ if [[ $APPLY -eq 0 ]]; then
 fi
 
 echo
-echo "[sync] === 后处理：清理 dst 残留 + 剥真名 persona 块 + 严格扫描 ==="
+echo "[sync] === 后处理：清理 dst 残留 + 严格扫描 ==="
 
 # rsync --delete 默认隐含 "protect excluded files from deletion"，所以 EXCLUDES
 # 里加的私有文件即使 dst 已经有也不会自动清掉。--delete-excluded 又会把 .git/
-# 一起 nuke 掉太危险。这里走显式删除路径，仅清掉私有仓内部文档残留。
+# 一起 nuke 掉太危险。这里走显式删除路径，清掉 dst 已存在的私有残留
+# （首次同步时 dst 若来自旧版本，可能带着这些文件）。
 for stale in \
-    "$DST/docs/ROADMAP-V2.md" \
-    "$DST/docs/STORAGE.md" \
-    "$DST/docs/internal" \
+    "$DST/docs/plans" \
+    "$DST/docs/superpowers" \
     "$DST/.cursor/plans" \
-    "$DST/.cursor/rules"; do
+    "$DST/.cursor/rules" \
+    "$DST/site" \
+    "$DST/.vscode" \
+    "$DST/.worktrees" \
+    "$DST/.env" \
+    "$DST/.env.local" \
+    "$DST/.env.prod" \
+    "$DST/.secrets-patterns.local"; do
   if [[ -e "$stale" ]]; then
     echo "[sync] 清掉 dst 残留: ${stale#$DST/}"
     rm -rf "$stale"
   fi
 done
 
+# 清掉 dst 根 + docs 下的本机笔记（*.local.md：DEPLOY-NOTES / TODO 等，含明文密钥）
+while IFS= read -r -d '' f; do
+  echo "[sync] 清掉 dst 本机笔记: ${f#$DST/}"
+  rm -f "$f"
+done < <(find "$DST" -maxdepth 2 -name '*.local.md' -not -path "$DST/.git/*" -print0 2>/dev/null)
+
 # 兜底：examples/baked/*/ 下的 llm_cache / llm_calls 不该进公开仓
-# （已加 .gitignore，但旧 commit 误 add 过的不会自动消失，sync 时统一清）
+# （已加 .gitignore + rsync exclude，但旧 commit 误 add 过的不会自动消失，sync 时统一清）
 while IFS= read -r -d '' f; do
   echo "[sync] 清掉 dst baked LLM 痕迹: ${f#$DST/}"
   rm -f "$f"
 done < <(find "$DST/examples/baked" -type f \( -name 'llm_cache.duckdb' -o -name 'llm_calls.sqlite' \) -print0 2>/dev/null)
 
-# 把 personas.yaml 里的真名 persona 块剥掉（保留 demo）。
-PERSONAS_YAML="$DST/config/personas.yaml"
-# 候选 python 链：venv → miniforge → brew/usr/local → system
-# 不能光看 -x（dangling symlink 也算 executable），要 functional test：能 import yaml。
-PY_BIN=""
-for cand in \
-    "$REPO_ROOT/.venv/bin/python3" \
-    "$HOME/miniforge3/bin/python3" \
-    "/opt/homebrew/bin/python3" \
-    "/usr/local/bin/python3" \
-    "$(command -v python3 2>/dev/null)"; do
-  if [[ -n "$cand" ]] && "$cand" -c "import yaml" >/dev/null 2>&1; then
-    PY_BIN="$cand"
-    break
-  fi
-done
-if [[ -z "$PY_BIN" ]]; then
-  echo "[sync] ERROR: 找不到带 pyyaml 的 python3。请先 \`pip install pyyaml\`。"
-  exit 1
-fi
-echo "[sync] 用 python: $PY_BIN"
-if [[ -f "$PERSONAS_YAML" ]]; then
-  "$PY_BIN" - "$PERSONAS_YAML" <<'PY'
-import sys, re, yaml
-p = sys.argv[1]
-with open(p, encoding="utf-8") as f:
-    data = yaml.safe_load(f)
-keep = {"demo"}
-data["personas"] = {k: v for k, v in (data.get("personas") or {}).items() if k in keep}
-data["default"] = "demo"
-with open(p, "w", encoding="utf-8") as f:
-    yaml.safe_dump(data, f, allow_unicode=True, sort_keys=False)
-print(f"[sync] 剥真名后 personas.yaml: {list(data['personas'])} default={data['default']}")
-PY
-fi
+# persona registry 已从 config/personas.yaml 迁到 data/personas.sqlite
+# （见 analyzer/personas_store.py）。真名 persona 元数据只落 data/，本就被上面
+# EXCLUDES 的 data/ 排除项天然隔离，不会同步到 dst——因此无需再剥 yaml。
+# 空库时 personas_store 硬编码兜底 demo，dst 首启首屏即示例对象，链路自洽。
 
-# 严格扫描（任何命中即 abort，已剥真名后这里应该 0 命中）
+# 严格扫描（任何命中即 abort）
 echo
 echo "[sync] === 公开仓 dst 严格扫描 ==="
 cd "$DST"
@@ -164,11 +157,15 @@ if [[ -f "$PATTERNS_FILE" ]]; then
   fi
 fi
 
+# tests/ 与 docs/api/HTTP-API.md 只含虚构占位 wxid（wxid_owner/wxid_member/成雨-潘逸
+# 等测试角色 + API schema 示例），随代码全文公开，故豁免通用 wxid/sk- 扫描。
+# 真名/真实密钥仍由上面的 .secrets-patterns.local 扫描覆盖全路径（不豁免）。
 if rg -i 'wxid_[a-z0-9]{5,}|sk-[a-zA-Z0-9]{20,}' --hidden \
      -g '!.git' -g '!.env.local.example' -g '!.env.example' \
      -g '!.github/workflows/secrets.yml' \
-     -g '!.pre-commit-config.yaml' -g '!docs/ROADMAP-V2.md' \
+     -g '!.pre-commit-config.yaml' \
      -g '!scripts/sync_to_public.sh' -g '!.secrets-patterns.local.example' \
+     -g '!tests/**' -g '!docs/api/HTTP-API.md' \
      . ; then
   echo "::error::公开仓 dst 仍有 wxid_xxxxx 或 sk- 通用 API key 命中"
   exit 1

@@ -15,6 +15,13 @@ htmlcov/
 
 # --- 系统 / 编辑器 ---
 .DS_Store
+.vscode/
+
+# --- mkdocs 构建产物 ---
+/site/
+
+# --- git worktrees（隔离工作区，不进 git）---
+.worktrees/
 
 # --- 运行时数据（永久不进 git）---
 data/
@@ -26,8 +33,10 @@ evals/runs/
 # --- 密钥 / 环境 ---
 .env
 .env.local
+.env.prod
+.env.demo
 
-# --- 隐私敏感（ROADMAP-V2 §3 O-1-4 永久封锁项）---
+# --- 隐私敏感（永久封锁项）---
 # 含真名 / 公司信息 / 真 API key 的本地评估对偶
 *.private.*
 evals/golden.private.jsonl
@@ -35,8 +44,6 @@ evals/baseline.private.json
 # 开发过程的 plan / rules（含真名引用 + API key 历史片段）
 .cursor/plans/
 .cursor/rules/
-# 注：docs/internal/ 不进此处——它是私有仓 tracked 的内部备忘（V1 历史路线图等），
-# 仅在 scripts/sync_to_public.sh 的 rsync exclude 列表里排除，不进公开仓
 # pre-commit / CI 真名扫描的本地 pattern 文件
 .secrets-patterns.local
 
@@ -45,3 +52,8 @@ evals/baseline.private.json
 # llm_calls.sqlite：含真实 prompt_tokens / cost_usd / latency_ms，暴露成本指标
 examples/baked/*/llm_cache.duckdb
 examples/baked/*/llm_calls.sqlite
+
+# 本机部署运维笔记（含明文密钥，禁止入库）
+DEPLOY-NOTES.local.md
+# 本地待办笔记
+TODO.local.md

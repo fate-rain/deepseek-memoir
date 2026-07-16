@@ -15,3 +15,12 @@
 
 fast: deepseek/deepseek-v4-flash
 pro: deepseek/deepseek-v4-pro
+
+# 本地 embedding 模型（HuggingFace repo id，由 sentence-transformers 加载）。
+# 候选见 analyzer/store.py:EMBEDDING_PROFILES（不在表内的模型按无前缀兜底）。
+# 切换后必须重建向量库：python run_pipeline.py --from-step vector --persona <id>
+#   BAAI/bge-m3              多语言/长文本，1024 维，~2.3GB
+#   BAAI/bge-base-zh-v1.5    中文专精，768 维，~409MB（当前默认，检索质量最佳，见 scripts/eval_embedding.py）
+#   BAAI/bge-small-zh-v1.5   中文专精，512 维，~96MB（极致瘦身，≈bge-m3）
+#   Qwen/Qwen3-Embedding-0.6B 多语言/指令式，1024 维，~1.2GB
+embedding: BAAI/bge-base-zh-v1.5

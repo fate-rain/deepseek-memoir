@@ -9,6 +9,7 @@
 import type { ChatModelAdapter, ChatModelRunResult } from "@assistant-ui/react";
 
 import { API_BASE } from "./config";
+import { shareHeaders } from "./auth/shareToken";
 import type { RawMessage, ServerEvent, Viewpoint } from "./types";
 import { postSseStream } from "./sse";
 
@@ -17,8 +18,14 @@ interface AdapterOptions {
   rawHistory: { current: RawMessage[] };
   /** 当前对话视角（p1 / p2 / objective），通过 ref 实时读以避免 stale closure。 */
   viewpoint: { current: Viewpoint };
+  /** 当前持久化会话 id（null=新对话，由服务端懒创建后经 onThreadCreated 回填）。 */
+  threadId: { current: number | null };
   /** reset 按钮触发：把 ref 清空。 */
   onReset?: () => void;
+  /** 收到追问建议（server 在每轮 done 后补发）；新一轮提问开始时会先以 [] 清空。 */
+  onFollowups?: (items: string[]) => void;
+  /** 服务端懒创建了会话：回填 activeThreadId + 刷新会话列表。 */
+  onThreadCreated?: (id: number, title: string) => void;
 }
 
 function lastUserText(
@@ -49,11 +56,18 @@ type UiPart =
       result?: unknown;
     };
 
+// 向量模型下载进度借用一等公民 tool-call part 通道渲染（assistant-ui 会丢弃未知
+// part 类型），用合成 toolName 区分；进度字段塞进 args，由 MessageParts 特判。
+const MODEL_DOWNLOAD_TOOL = "__model_download__";
+
 export function createChatAdapter(opts: AdapterOptions): ChatModelAdapter {
-  const { rawHistory, viewpoint } = opts;
+  const { rawHistory, viewpoint, threadId } = opts;
 
   return {
     async *run({ messages, abortSignal }) {
+      // 新一轮提问开始：清掉上一轮的追问建议
+      opts.onFollowups?.([]);
+
       const userText = lastUserText(messages);
       if (userText) {
         const last = rawHistory.current[rawHistory.current.length - 1];
@@ -65,6 +79,7 @@ export function createChatAdapter(opts: AdapterOptions): ChatModelAdapter {
       const parts: UiPart[] = [];
       let reasoningPart: { type: "reasoning"; text: string } | null = null;
       let textPart: { type: "text"; text: string } | null = null;
+      let modelProgressPart: Extract<UiPart, { type: "tool-call" }> | null = null;
       let lastKind: "reasoning" | "text" | "tool" | null = null;
       const toolCallMap = new Map<
         string,
@@ -150,12 +165,46 @@ export function createChatAdapter(opts: AdapterOptions): ChatModelAdapter {
             tick();
             break;
           }
+          case "model_progress": {
+            if (!modelProgressPart) {
+              modelProgressPart = {
+                type: "tool-call",
+                toolCallId: "__model_download__",
+                toolName: MODEL_DOWNLOAD_TOOL,
+                args: {},
+                argsText: "",
+              };
+              parts.push(modelProgressPart);
+              reasoningPart = null;
+              textPart = null;
+            }
+            modelProgressPart.args = {
+              pct: ev.pct,
+              downloaded_mb: ev.downloaded_mb,
+              total_mb: ev.total_mb,
+              done: ev.done,
+              failed: ev.failed,
+              message: ev.message,
+            };
+            dirty = true;
+            tick();
+            break;
+          }
           case "plan":
           case "reflection":
             // P1-4：plan / reflection 事件由对应的 tool-call (make_plan / self_check)
             // 通道天然承载渲染所需数据，这里仅为 SSE 协议完整性占位
             // （未来若想脱离 tool 通道独立渲染，可在此 push 新 UiPart 类型）
             break;
+          case "suggestions": {
+            opts.onFollowups?.(ev.items);
+            break;
+          }
+          case "thread_created": {
+            threadId.current = ev.id;
+            opts.onThreadCreated?.(ev.id, ev.title);
+            break;
+          }
           case "error": {
             pendingError = new Error(ev.message);
             tick();
@@ -176,7 +225,9 @@ export function createChatAdapter(opts: AdapterOptions): ChatModelAdapter {
         body: {
           messages: rawHistory.current,
           self: viewpoint.current,
+          thread_id: threadId.current,
         },
+        headers: shareHeaders(),
         signal: abortSignal,
         onEvent: handleEvent,
       })

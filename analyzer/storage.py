@@ -3,8 +3,8 @@
 为什么需要：
 - `data/` 下产物多是全量覆盖（chunks.json / l2-l4.json / l5*.md），
   pipeline 跑到一半 ctrl-c 会留下半截 JSON，下次启动直接解析失败
-- 历史上踩过 `l5_core.md` 被 mock 覆盖的坑（详见 ROADMAP P0-5 第 1 项）
-- L1 jsonl 出现过 id 重复（P0-4 备忘第 1 条），需要启动时就发现
+- 历史上踩过 `l5_core.md` 被 mock 覆盖的坑
+- L1 jsonl 出现过 id 重复，需要启动时就发现
 
 本模块提供：
 - `atomic_write_text/json/bytes`：写 .tmp + os.replace，全量覆盖永不半截

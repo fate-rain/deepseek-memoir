@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
-  - name: 📚 文档 / ROADMAP
-    url: https://github.com/fate-rain/deepseek-memoir/blob/main/docs/ROADMAP-V2.md
-    about: 先看 ROADMAP-V2 是否已经规划了你的问题
+  - name: 📚 文档
+    url: https://github.com/fate-rain/deepseek-memoir/tree/main/docs
+    about: 先看文档是否已经覆盖了你的问题
   - name: 🔒 安全漏洞（不要公开）
     url: https://github.com/fate-rain/deepseek-memoir/security/advisories/new
     about: 通过 Private Vulnerability Reporting 私下报告

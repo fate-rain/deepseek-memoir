@@ -14,7 +14,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from tqdm import tqdm
+from .logging_setup import get_logger, log_progress
+
+logger = get_logger("distill")
 
 # (done, total, cache_hit) → None；线程安全要求由调用方保证（外层主线程同步调用）
 ProgressCallback = Callable[[int, int, int], None]
@@ -184,7 +186,7 @@ def _load_validated_l1(
                 f"按指纹合并 {deduped} 条重复条目（保留最后一条）"
                 + (f"（样例：{'; '.join(dedup_examples)}）" if dedup_examples else "")
             )
-        print(f"[L1] 校验：{'，'.join(msgs)}，剩余 {len(lines_by_fp)} 条有效")
+        logger.info("L1 校验：%s，剩余 %d 条有效", "，".join(msgs), len(lines_by_fp))
 
     return set(lines_by_fp.keys()), fp_to_record
 
@@ -215,7 +217,7 @@ def distill_l1_all(
     todo = [c for c in chunks if f"{c['start_ts']}-{c['end_ts']}-{c['n_msg']}" not in done_fps]
     total = len(chunks)
     cache_hit = len(done_fps)
-    print(f"[L1] 总 {total} 段，已完成 {cache_hit}（指纹复用），本次处理 {len(todo)}")
+    logger.info("L1 总 %d 段，已完成 %d（指纹复用），本次处理 %d", total, cache_hit, len(todo))
     # 把已复用的指纹一次性算作"已完成"，先发一次进度，方便前端显示初始位置
     if on_progress is not None:
         on_progress(cache_hit, total, cache_hit)
@@ -230,11 +232,9 @@ def distill_l1_all(
         concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex,
     ):
         futures = {ex.submit(distill_l1_one, c, persona): c for c in todo}
-        for f in tqdm(
-            concurrent.futures.as_completed(futures),
-            total=len(todo),
-            desc="L1 蒸馏",
-        ):
+        n_todo = len(todo)
+        processed = 0
+        for f in concurrent.futures.as_completed(futures):
             try:
                 fout.write(json.dumps(f.result(), ensure_ascii=False) + "\n")
                 fout.flush()
@@ -242,11 +242,13 @@ def distill_l1_all(
             except Exception as e:
                 failed += 1
                 cid = futures[f]["id"]
-                print(f"  ! chunk {cid} 失败: {e}")
+                logger.warning("chunk %s 失败: %s", cid, e)
+            processed += 1
+            log_progress(logger, "L1 蒸馏", processed, n_todo)
             if on_progress is not None:
                 on_progress(done_count, total, cache_hit)
     if failed:
-        print(f"[L1] 完成，失败 {failed} 段（重跑会自动补）")
+        logger.warning("L1 完成，失败 %d 段（重跑会自动补）", failed)
     return _read_jsonl(out_path)
 
 
@@ -339,7 +341,7 @@ def distill_l2(
     cache = load_cache(l2_cache_p) if not force_rebuild else {}
     if cache.get("prompt_version") != prompt_version:
         if cache.get("prompt_version"):
-            print("[L2] prompt 版本变化，弃用旧缓存")
+            logger.info("L2 prompt 版本变化，弃用旧缓存")
         cache = {"prompt_version": prompt_version, "entries": {}}
     old_entries: dict[str, dict] = cache.get("entries", {})
 
@@ -348,7 +350,7 @@ def distill_l2(
     n_hit = n_miss = 0
     week_keys = sorted(by_week.keys())
     total = len(week_keys)
-    for wk in tqdm(week_keys, desc="L2 周聚合"):
+    for idx, wk in enumerate(week_keys, 1):
         items = sorted(by_week[wk], key=lambda x: x["start_ts"])
         input_key = compute_input_key([_l1_fp(i) for i in items])
         old = old_entries.get(wk)
@@ -382,12 +384,13 @@ def distill_l2(
             "result": result,
         }
         weeks.append(result)
+        log_progress(logger, "L2 周聚合", idx, total)
         if on_progress is not None:
             on_progress(len(weeks), total, n_hit)
 
     save_cache(l2_cache_p, prompt_version, new_entries)
     atomic_write_json(out_path, weeks)
-    print(f"[L2] 完成：{len(weeks)} 周（命中 {n_hit} / 重算 {n_miss}）")
+    logger.info("L2 完成：%d 周（命中 %d / 重算 %d）", len(weeks), n_hit, n_miss)
     return weeks
 
 
@@ -433,10 +436,12 @@ def _result_hash_lookup(cache: dict, keys: list[str], layer: str) -> dict[str, s
             missing.append(k)
             out[k] = "MISSING"
     if missing:
-        print(
-            f"[{layer}] 警告：{len(missing)} 个下层 period 缺 result_hash"
-            f"（{missing[:3]}{'...' if len(missing) > 3 else ''}），"
-            "本次相关上层会全部重算"
+        logger.warning(
+            "%s 警告：%d 个下层 period 缺 result_hash（%s%s），本次相关上层会全部重算",
+            layer,
+            len(missing),
+            missing[:3],
+            "..." if len(missing) > 3 else "",
         )
     return out
 
@@ -477,7 +482,7 @@ def distill_l3(
     cache = load_cache(l3_cache_p) if not force_rebuild else {}
     if cache.get("prompt_version") != prompt_version:
         if cache.get("prompt_version"):
-            print("[L3] prompt 版本变化，弃用旧缓存")
+            logger.info("L3 prompt 版本变化，弃用旧缓存")
         cache = {"prompt_version": prompt_version, "entries": {}}
     old_entries: dict[str, dict] = cache.get("entries", {})
 
@@ -486,7 +491,7 @@ def distill_l3(
     n_hit = n_miss = 0
     month_keys = sorted(by_month.keys())
     total = len(month_keys)
-    for mo in tqdm(month_keys, desc="L3 月聚合"):
+    for idx, mo in enumerate(month_keys, 1):
         ws = by_month[mo]
         sig_items = [
             f"{wk}:{week_hash.get(wk, 'MISSING')}"
@@ -523,12 +528,13 @@ def distill_l3(
             "result": result,
         }
         months.append(result)
+        log_progress(logger, "L3 月聚合", idx, total)
         if on_progress is not None:
             on_progress(len(months), total, n_hit)
 
     save_cache(l3_cache_p, prompt_version, new_entries)
     atomic_write_json(out_path, months)
-    print(f"[L3] 完成：{len(months)} 个月（命中 {n_hit} / 重算 {n_miss}）")
+    logger.info("L3 完成：%d 个月（命中 %d / 重算 %d）", len(months), n_hit, n_miss)
     return months
 
 
@@ -607,7 +613,7 @@ def distill_l4(
     cache = load_cache(l4_cache_p) if not force_rebuild else {}
     if cache.get("prompt_version") != prompt_version:
         if cache.get("prompt_version"):
-            print("[L4] prompt 版本变化，弃用旧缓存")
+            logger.info("L4 prompt 版本变化，弃用旧缓存")
         cache = {"prompt_version": prompt_version, "entries": {}}
     old_entries: dict[str, dict] = cache.get("entries", {})
 
@@ -616,7 +622,7 @@ def distill_l4(
     n_hit = n_miss = 0
     quarter_keys = sorted(by_quarter.keys())
     total = len(quarter_keys)
-    for q in tqdm(quarter_keys, desc="L4 季度聚合"):
+    for idx, q in enumerate(quarter_keys, 1):
         ms = sorted(by_quarter[q], key=lambda x: x.get("month", ""))
         sig_items = [
             f"{mo}:{month_hash.get(mo, 'MISSING')}"
@@ -654,12 +660,13 @@ def distill_l4(
             "result": result,
         }
         quarters.append(result)
+        log_progress(logger, "L4 季度聚合", idx, total)
         if on_progress is not None:
             on_progress(len(quarters), total, n_hit)
 
     save_cache(l4_cache_p, prompt_version, new_entries)
     atomic_write_json(out_path, quarters)
-    print(f"[L4] 完成：{len(quarters)} 个季度（命中 {n_hit} / 重算 {n_miss}）")
+    logger.info("L4 完成：%d 个季度（命中 %d / 重算 %d）", len(quarters), n_hit, n_miss)
     return quarters
 
 
@@ -1108,7 +1115,7 @@ def distill_l5(
 
     # 自检：l5_core.md 是 mock 时强制重建（避免 chat 拿着假 core 跑）
     if not rebuild_core and l5_core_is_mock(persona):
-        print(f"[L5] 自检：{core_path} 是 mock 内容，自动切到 rebuild_core=True")
+        logger.warning("L5 自检：%s 是 mock 内容，自动切到 rebuild_core=True", core_path)
         rebuild_core = True
 
     formatted, n_units_label, coverage_note, first_key, last_key, total_tokens = _resolve_l5_input(
@@ -1129,19 +1136,25 @@ def distill_l5(
         p2=p2.name,
     )
 
-    print(
-        f"[L5] 双层增量模式（v4-pro + thinking），p1={p1.name} / p2={p2.name}"
-        f"\n      输入：{n_units_label}，约 {len(formatted)} 字符 / ~{total_tokens} tokens"
-        f"\n      覆盖：{coverage_note[:120]}..."
+    logger.info(
+        "L5 双层增量模式（v4-pro + thinking），p1=%s / p2=%s\n"
+        "      输入：%s，约 %d 字符 / ~%d tokens\n"
+        "      覆盖：%s...",
+        p1.name,
+        p2.name,
+        n_units_label,
+        len(formatted),
+        total_tokens,
+        coverage_note[:120],
     )
 
     # === Core 层：复用或重生成 ===
     if core_path.exists() and not rebuild_core:
         core_content = core_path.read_text(encoding="utf-8")
-        print(f"[L5-core] 复用现有 core 档案（{len(core_content)} 字符），跳过 v4-pro 调用 ✓")
+        logger.info("L5-core 复用现有 core 档案（%d 字符），跳过 v4-pro 调用 ✓", len(core_content))
     else:
         action = "重建" if rebuild_core else "首次生成"
-        print(f"[L5-core] {action}长期稳定层（章节 1+2+5+9）...")
+        logger.info("L5-core %s长期稳定层（章节 1+2+5+9）...", action)
         core_content = call_llm(
             [
                 {"role": "system", "content": system_prompt},
@@ -1154,10 +1167,10 @@ def distill_l5(
             persona=persona,
         )
         atomic_write_text(core_path, core_content)
-        print(f"[L5-core] 完成：{core_path}（{len(core_content)} 字符）")
+        logger.info("L5-core 完成：%s（%d 字符）", core_path, len(core_content))
 
     # === Dynamic 层：每次都重生成（走 LLM 缓存当输入未变时仍秒过）===
-    print("[L5-dynamic] 生成动态更新层（章节 3+4+6+7+8）...")
+    logger.info("L5-dynamic 生成动态更新层（章节 3+4+6+7+8）...")
     dynamic_content = call_llm(
         [
             {"role": "system", "content": system_prompt},
@@ -1173,12 +1186,12 @@ def distill_l5(
         persona=persona,
     )
     atomic_write_text(dynamic_path, dynamic_content)
-    print(f"[L5-dynamic] 完成：{dynamic_path}（{len(dynamic_content)} 字符）")
+    logger.info("L5-dynamic 完成：%s（%d 字符）", dynamic_path, len(dynamic_content))
 
     # === 拼接输出 data/l5.md ===
     content = core_content.rstrip() + "\n\n---\n\n" + dynamic_content.lstrip()
     atomic_write_text(out_path, content)
-    print(f"[L5] 完成：{out_path}（{len(content)} 字符）")
+    logger.info("L5 完成：%s（%d 字符）", out_path, len(content))
     return content
 
 

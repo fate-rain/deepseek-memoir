@@ -32,6 +32,24 @@ def tmp_persona_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 @pytest.fixture
+def personas_db(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """隔离 personas_store：把 data_dir 指到 tmp，落 tmp/data/personas.sqlite。
+
+    关键：patch personas_store 模块**实际持有**的那个 settings 对象（import 期绑定的
+    原始单例），而非 config.get_settings()——后者在别的 test 调过 reload_settings() 后
+    会变成另一个实例，patch 它对 personas_store 无效，会误读真实 data/。前后各 reset 连接。
+    """
+    from analyzer import personas_store
+
+    data_dir = tmp_path / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(personas_store.settings, "data_dir", data_dir)
+    personas_store.reset_con_for_tests()
+    yield personas_store
+    personas_store.reset_con_for_tests()
+
+
+@pytest.fixture
 def fake_llm_response(monkeypatch: pytest.MonkeyPatch):
     """patch analyzer.client.call_llm / call_llm_json 返回固定 dummy 响应。
 

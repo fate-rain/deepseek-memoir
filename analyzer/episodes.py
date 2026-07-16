@@ -29,9 +29,9 @@ from pathlib import Path
 from typing import Any
 
 import duckdb
-from tqdm import tqdm
 
 from .client import call_llm_json
+from .logging_setup import get_logger, log_progress
 from .members import load_members
 from .paths import episodes_db_path
 from .paths import l1_path as _l1_path
@@ -40,6 +40,8 @@ from .prompts import (
     EPISODE_EXTRACT_USER,
     EPISODE_PREDICATES,
 )
+
+logger = get_logger("episodes")
 
 # 单段 L1 最多抽 N 条 episode，避免噪声膨胀（prompt 里也写一遍硬约束）
 MAX_EPISODES_PER_CHUNK = 6
@@ -429,7 +431,7 @@ def extract_all_episodes(
     """
     l1_path = Path(l1_path) if l1_path else _l1_path(persona)
     if not l1_path.exists():
-        print(f"[episodes] 未找到 {l1_path}，请先跑 L1 蒸馏")
+        logger.warning("episodes 未找到 %s，请先跑 L1 蒸馏", l1_path)
         return {
             "processed": 0,
             "skipped": 0,
@@ -443,9 +445,12 @@ def extract_all_episodes(
     processed = _load_processed(persona)
 
     todo = [r for r in records if str(r.get("id")) not in processed]
-    print(
-        f"[episodes] persona={persona} 总 {len(records)} 段 L1，"
-        f"已处理 {len(processed)}，本次抽取 {len(todo)}"
+    logger.info(
+        "episodes persona=%s 总 %d 段 L1，已处理 %d，本次抽取 %d",
+        persona,
+        len(records),
+        len(processed),
+        len(todo),
     )
 
     stats = {
@@ -463,18 +468,18 @@ def extract_all_episodes(
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as ex:
         futures = {ex.submit(extract_episodes_one, r, p1.name, p2.name, persona): r for r in todo}
-        for fut in tqdm(
-            concurrent.futures.as_completed(futures),
-            total=len(todo),
-            desc="episodes 抽取",
-        ):
+        n_todo = len(todo)
+        seen = 0
+        for fut in concurrent.futures.as_completed(futures):
             rec = futures[fut]
             chunk_id = str(rec.get("id"))
+            seen += 1
+            log_progress(logger, "episodes 抽取", seen, n_todo)
             try:
                 eps = fut.result()
             except Exception as e:
                 stats["failed"] += 1
-                print(f"  ! chunk {chunk_id} 抽取失败：{e}")
+                logger.warning("chunk %s 抽取失败：%s", chunk_id, e)
                 continue
 
             valid_from, valid_to = _ts_from_l1(rec)
@@ -492,9 +497,11 @@ def extract_all_episodes(
             )
             stats["processed"] += 1
 
-    print(
-        f"[episodes] 完成：新增 {stats['inserted']} / 更新 {stats['updated']} "
-        f"/ 失败 {stats['failed']}"
+    logger.info(
+        "episodes 完成：新增 %d / 更新 %d / 失败 %d",
+        stats["inserted"],
+        stats["updated"],
+        stats["failed"],
     )
     return stats
 
@@ -613,7 +620,10 @@ def list_predicates() -> list[str]:
 if __name__ == "__main__":
     import argparse
 
+    from .logging_setup import setup_logging
     from .paths import default_persona
+
+    setup_logging()
 
     parser = argparse.ArgumentParser(
         description="时序关系图谱：从 L1 抽 episode 入 episodes.duckdb"
@@ -652,5 +662,5 @@ if __name__ == "__main__":
     else:
         if args.reset:
             reset_db(args.persona)
-            print("[episodes] 已清空表")
+            logger.info("episodes 已清空表")
         extract_all_episodes(persona=args.persona, workers=args.workers)

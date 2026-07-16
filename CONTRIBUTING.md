@@ -45,7 +45,7 @@ CI 在 PR 上会跑 lint + 跨 Python 版本测试 + 前端 build + gitleaks + �
 ```
 feat: 新增 importer 抽象层
 fix(agent): 修复 search_l1 工具的 top_k 边界
-docs: 补充 ROADMAP-V2 §6 输入抽象层
+docs: 补充输入抽象层说明
 refactor(distill): 重构 L5 三层选择器
 test: 补充 distill 模块单元测试
 chore: 升级依赖
@@ -79,13 +79,9 @@ uv run python scripts/eval.py --baseline --rejudge evals/baseline.json
 1. Fork 仓库
 2. 建 feature branch：`git checkout -b feat/your-feature`
 3. 写代码 + 测试，本地跑 `uv run pre-commit run --all-files` 全绿
-4. push + 开 PR，模板里把 ROADMAP-V2 对应章节 / issue 编号填上
+4. push + 开 PR，模板里把关联 issue 编号填上
 5. Review 至少一轮，CI 全绿后 squash merge
 
-## 7. ROADMAP 与里程碑
-
-`docs/ROADMAP-V2.md` 是开发执行清单。优先认领标 `pending` 且属于当前里程碑（M0 → M3）的项；超出当前里程碑的 PR 会被建议拆小。
-
-## 8. 行为准则
+## 7. 行为准则
 
 请参见 [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md)。

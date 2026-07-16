@@ -11,21 +11,39 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from .logging_setup import get_logger
 from .members import load_members_from_jsonl, save_members
 from .paths import chunks_path
 from .storage import atomic_write_json
 
-# 微信消息类型映射（来自 jsonl 实际样本）
+logger = get_logger("preprocess")
+
+# 微信 ChatLab type（对齐 WeFlow httpService.ts / exportService.ts，chatlab v0.0.2）
 TYPE_MAP = {
     0: "text",
     1: "image",
-    7: "emoji",
+    2: "voice",
+    3: "video",
+    4: "file",
+    5: "emoji",
+    7: "link",
+    8: "location",
+    20: "red_packet",
+    21: "transfer",
+    22: "poke",
+    23: "call",
+    24: "share",
     25: "quote",
-    80: "system",  # 撤回 / 红包提示等
+    26: "forward",
+    27: "contact",
+    80: "system",
+    81: "recall",
+    99: "other",
 }
 
-# 丢弃的消息类型：图片、表情包、系统消息（无文本可分析）
-DROP_TYPES = {1, 7, 80}
+# 只保留「带可分析对话文本」的类型；其余（媒体/系统/红包/撤回…）一律丢弃。
+# allowlist 而非 denylist：WeFlow 未来新增 type 默认安全丢弃，不会漏进蒸馏。
+KEEP_TYPES = {0, 25}  # TEXT + REPLY(quote)
 
 # 引用语法："正文[引用 xxx]" → 去掉尾部引用片段
 QUOTE_TAIL_RE = re.compile(r"\[引用[^\]]*\]\s*$")
@@ -72,7 +90,7 @@ def load_messages(*paths: str | Path) -> list[dict[str, Any]]:
                 continue
             if m.get("_type") != "message":
                 continue
-            if m.get("type") in DROP_TYPES:
+            if m.get("type") not in KEEP_TYPES:
                 continue
             text = clean_text(m.get("content"))
             if not text:
@@ -183,7 +201,7 @@ def build_chunks(
     out_path = out_path or chunks_path(persona)
     p1, p2 = load_members_from_jsonl(*jsonl_paths)
     save_members(p1, p2, persona)
-    print(f"[preprocess] members: p1={p1.name} ({p1.id}), p2={p2.name} ({p2.id})")
+    logger.info("preprocess members: p1=%s (%s), p2=%s (%s)", p1.name, p1.id, p2.name, p2.id)
 
     msgs = load_messages(*jsonl_paths)
     sessions = split_sessions(msgs, gap_minutes, max_msgs, max_chars)
@@ -212,7 +230,10 @@ if __name__ == "__main__":
     import sys
     from glob import glob
 
+    from .logging_setup import setup_logging
     from .paths import default_persona
+
+    setup_logging()
 
     persona = default_persona()
     # 默认走 P0-6 后的 raws 目录约定
@@ -221,9 +242,11 @@ if __name__ == "__main__":
     else:
         srcs = sorted(glob(f"data/raws/{persona}/full_*.jsonl"))
         if not srcs:
-            print(f"错误：未找到 data/raws/{persona}/full_*.jsonl，请显式传 jsonl 路径")
+            logger.error("未找到 data/raws/%s/full_*.jsonl，请显式传 jsonl 路径", persona)
             sys.exit(1)
     chunks = build_chunks(*srcs, persona=persona)
-    print(f"清洗+切片完成：{len(chunks)} 个会话片段")
+    logger.info("清洗+切片完成：%d 个会话片段", len(chunks))
     if chunks:
-        print(f"样本：{chunks[0]['start']} ~ {chunks[0]['end']}（{chunks[0]['n_msg']} 条）")
+        logger.info(
+            "样本：%s ~ %s（%d 条）", chunks[0]["start"], chunks[0]["end"], chunks[0]["n_msg"]
+        )

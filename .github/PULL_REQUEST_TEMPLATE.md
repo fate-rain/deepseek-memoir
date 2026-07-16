@@ -4,9 +4,9 @@
 
 <!-- 一两句话讲清楚做了什么 -->
 
-## 关联 issue / ROADMAP 章节
+## 关联 issue
 
-<!-- closes #123 / ROADMAP-V2 §5 O1-3 -->
+<!-- closes #123 -->
 
 ## 类型
 

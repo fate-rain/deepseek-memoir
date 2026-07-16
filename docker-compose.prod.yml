@@ -1,0 +1,44 @@
+# 正式版实例（mac-mbp）：独立 project/容器/卷/端口，与测试实例完全隔离。
+# 镜像按 IMAGE_TAG 部署（make release 产出 deepseek-memoir:<version>）。
+# 启停：make release && IMAGE_TAG=<version> docker compose -f docker-compose.prod.yml up -d
+name: deepseek-memoir-prod
+
+services:
+  app:
+    image: deepseek-memoir:${IMAGE_TAG:-local}
+    container_name: deepseek-memoir-prod
+    ports:
+      # colima 的 docker 跑在 Linux VM 内，VM 无宿主 Tailscale IP，故无法只绑 100.92.39.55
+      # （bind 会报 cannot assign requested address）。发布 0.0.0.0，colima 转发到含
+      # Tailscale 在内的所有宿主网卡，ECS Caddy 经 mac-mbp Tailnet IP:18081 反代。
+      # 家庭 LAN 侧同样可达，但 auth（链接 token）+ cookie secure 已开，访问仍需令牌。
+      - "18081:8787"
+    env_file:
+      - .env.prod
+    environment:
+      - WEFLOW_BIND_HOST=0.0.0.0
+      - WEFLOW_BIND_PORT=8787
+      # 正式版开启链接 token 鉴权（覆盖 .env 里的 0）
+      - WEFLOW_AUTH_ENABLED=1
+      # 公网 HTTPS：登录 cookie 仅走 https
+      - WEFLOW_COOKIE_SECURE=1
+      # 嵌入模型走本地缓存、彻底离线（避免公司网时段卡在 huggingface.co 的 HEAD 检查）
+      - HF_HUB_OFFLINE=1
+      - TRANSFORMERS_OFFLINE=1
+      # 正式版隐藏示例对象（demo）：切换器/列表不展示、default 不回退到它（数据仍保留）
+      - WEFLOW_HIDDEN_PERSONAS=demo
+    volumes:
+      - data:/app/data
+      # 对齐容器内 HF_HOME=/opt/hf_cache，让 bge 模型缓存真正持久化
+      - hf_cache:/opt/hf_cache
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8787/api/healthz').read()"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 40s
+
+volumes:
+  data:
+  hf_cache:

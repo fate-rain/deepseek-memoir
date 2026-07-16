@@ -46,7 +46,7 @@ if [[ -z "$changed" ]]; then
 fi
 
 # 敏感路径白名单：影响 project-context.mdc 描述的内容
-sensitive_re='^(analyzer/(agent|paths|client|distill|prompts|prompt_loader|store|storage|preprocess|facts|members|aggregate_cache)\.py|config/models\.yaml|requirements\.txt|web/package\.json|prompts/|server/(app|run|auth)\.py|scripts/[^/]+\.py$|README\.md|docs/ROADMAP\.md|\.gitignore)$'
+sensitive_re='^(analyzer/(agent|paths|client|distill|prompts|prompt_loader|store|storage|preprocess|facts|members|aggregate_cache)\.py|config/models\.yaml|requirements\.txt|web/package\.json|prompts/|server/(app|run|auth)\.py|scripts/[^/]+\.py$|README\.md|\.gitignore)$'
 
 hits=$(printf '%s\n' "$changed" | grep -E "$sensitive_re" || true)
 if [[ -z "$hits" ]]; then

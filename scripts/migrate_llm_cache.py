@@ -3,7 +3,7 @@
 为什么：
 - 旧目录有几千个小 .json，跨平台同步 / git status 都慢
 - 单表 schema 直接复用为 P1-2 的调用日志，省一次迁移
-- 详见 ROADMAP P0-5 任务 7
+- 单表 schema 与 P1-2 调用日志复用
 
 P1-5 后 llm_cache 已 per-persona，本脚本按 --persona 指定要清的那一份。
 通常历史用户只在 default persona 下有旧目录；新装机器跑不到这。
