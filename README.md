@@ -4,8 +4,11 @@
 [![Python 3.11+](https://img.shields.io/badge/python-3.11+-blue.svg)](https://www.python.org/downloads/)
 [![Docker](https://img.shields.io/badge/docker-ready-2496ED?logo=docker&logoColor=white)](Dockerfile)
 [![status](https://img.shields.io/badge/status-alpha-yellow.svg)](https://github.com/fate-rain/deepseek-memoir)
+[![live demo](https://img.shields.io/badge/在线体验-demo.fate--rain.com-brightgreen.svg)](https://demo.fate-rain.com)
 
 > **DeepSeek 驱动的本地化关系档案系统** —— 把几十万条聊天蒸馏成结构化档案，让 AI 拥有全局视野后再对话；数据物理留在本机，不进任何云端 vector DB。
+
+> 🌐 **在线体验**：[demo.fate-rain.com](https://demo.fate-rain.com) —— 免登录浏览预烘焙的示例档案并直接对话（示例数据为虚构人物，仅供体验）。
 
 <!-- TODO：补 30 秒 demo GIF / 截图 -->
 

@@ -70,6 +70,7 @@ EXCLUDES=(
   --exclude=.env
   --exclude=.env.local
   --exclude=.env.prod
+  --exclude=.env.demo
   --exclude=.secrets-patterns.local
   # mkdocs 构建产物（含 STORAGE/ROADMAP 等私有文档的 HTML 渲染版，绝不外发）
   --exclude=site/
@@ -118,6 +119,7 @@ for stale in \
     "$DST/.env" \
     "$DST/.env.local" \
     "$DST/.env.prod" \
+    "$DST/.env.demo" \
     "$DST/.secrets-patterns.local"; do
   if [[ -e "$stale" ]]; then
     echo "[sync] 清掉 dst 残留: ${stale#$DST/}"
